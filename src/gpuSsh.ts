@@ -6,11 +6,12 @@ import { createHash } from "node:crypto";
 import { cpuUsageBetween, type CpuSnapshot, type CpuUsage } from "./cpuUsage";
 import { gpuServerSignature, type GpuServer } from "./gpuServerConfig";
 import { NVIDIA_SMI_TIMEOUT_MS, type NvidiaSmiResult } from "./nvidiaSmi";
+import { networkSampleFromProc, type NetworkSample } from "./networkSpeed";
 
-export interface RemoteGpuSample { gpu: NvidiaSmiResult; cpu: CpuUsage; connected?: boolean }
+export interface RemoteGpuSample { gpu: NvidiaSmiResult; cpu: CpuUsage; connected?: boolean; network?: NetworkSample }
 export interface GpuServerProbe { check(server: GpuServer, signal?: AbortSignal): Promise<boolean>; dispose(): void }
 export interface RemoteGpuReader {
-  read(server: GpuServer, signal?: AbortSignal): Promise<RemoteGpuSample>;
+  read(server: GpuServer, signal?: AbortSignal, networkDevice?: string): Promise<RemoteGpuSample>;
   reset(): void;
   dispose(): void;
 }
@@ -41,13 +42,21 @@ const BEFORE = "__AGENT_CENTER_CPU_BEFORE_9F820A__";
 const GPU = "__AGENT_CENTER_GPU_9F820A__";
 const AFTER = "__AGENT_CENTER_CPU_AFTER_9F820A__";
 const STATUS = "__AGENT_CENTER_STATUS_9F820A__";
+const NETWORK = "__AGENT_CENTER_NET_9F820A__";
 
 /** Fixed read-only script. None of its text comes from the Markdown document. */
-export function remoteGpuCommand(warmup: boolean): string {
+export function remoteGpuCommand(warmup: boolean, includeNetwork = false): string {
+  const networkMarker = "printf '\\n" + NETWORK + "\\n'";
   return ["export LC_ALL=C", "printf '\\n" + BEFORE + "\\n'", "cat /proc/stat 2>/dev/null",
     "printf '" + GPU + "\\n'", "nvidia-smi 2>&1", "agent_center_gpu_exit=$?",
     ...(warmup ? ["sleep 0.25"] : []), "printf '\\n" + AFTER + "\\n'", "cat /proc/stat 2>/dev/null",
-    "printf '" + STATUS + ":%s\\n' \"$agent_center_gpu_exit\""].join("\n");
+    "printf '" + STATUS + ":%s\\n' \"$agent_center_gpu_exit\"",
+    ...(includeNetwork ? [
+      networkMarker, "cat /proc/uptime /proc/net/dev 2>/dev/null",
+      networkMarker, "awk '$2 == \"00000000\" && $8 == \"00000000\"' /proc/net/route 2>/dev/null",
+      networkMarker, "awk '$1 == \"00000000000000000000000000000000\" && $2 == \"00\" && $4 == \"00\"' /proc/net/ipv6_route 2>/dev/null",
+    ] : []),
+  ].join("\n");
 }
 
 export function linuxCpuSnapshot(text: string): CpuSnapshot | undefined {
@@ -60,7 +69,7 @@ export function linuxCpuSnapshot(text: string): CpuSnapshot | undefined {
   return { cores, total: values.reduce((sum, value) => sum + value, 0), idle: values[3] + (values[4] ?? 0) };
 }
 
-export function parseRemoteGpuSample(output: string, previous?: CpuSnapshot): RemoteGpuSample & { snapshot?: CpuSnapshot } {
+export function parseRemoteGpuSample(output: string, previous?: CpuSnapshot, networkDevice?: string): RemoteGpuSample & { snapshot?: CpuSnapshot } {
   const before = output.indexOf(BEFORE + "\n"), gpu = output.indexOf(GPU + "\n", before), after = output.indexOf("\n" + AFTER + "\n", gpu);
   const status = output.indexOf(STATUS + ":", after);
   if (before < 0 || gpu <= before || after <= gpu || status <= after) return unavailable("远程采样结果不完整。");
@@ -68,10 +77,15 @@ export function parseRemoteGpuSample(output: string, previous?: CpuSnapshot): Re
   const snapshot = linuxCpuSnapshot(output.slice(after + AFTER.length + 2, status));
   const cpu = snapshot && (previous || first) ? cpuUsageBetween(previous ?? first!, snapshot) : undefined;
   const text = clean(output.slice(gpu + GPU.length + 1, after));
-  const code = output.slice(status + STATUS.length + 1).trim();
+  const [exitCode, counters, routes4, routes6] = output.slice(status + STATUS.length + 1).split("\n" + NETWORK + "\n");
+  const code = exitCode.trim();
   const ok = code === "0" && Boolean(text);
+  // Uptime is measured on the sampled host, so SSH delays do not skew the rate.
+  const uptime = /^(\d+(?:\.\d+)?)\s/.exec(counters ?? "");
+  const network = networkDevice !== undefined && uptime
+    ? networkSampleFromProc(counters, Number(uptime[1]) * 1000, networkDevice, routes4, routes6) : undefined;
   return { gpu: { ok, output: text, detail: ok ? "采样成功" : code === "127" ? "远程机器未找到 nvidia-smi。" : "远程 nvidia-smi 返回错误，监控已暂停。" },
-    cpu: cpu ?? { state: "unavailable", logicalCores: snapshot?.cores ?? 0 }, snapshot };
+    cpu: cpu ?? { state: "unavailable", logicalCores: snapshot?.cores ?? 0 }, snapshot, network };
 }
 
 class SafeGpuError extends Error {}
@@ -83,17 +97,17 @@ export class SshGpuReader implements RemoteGpuReader {
   private previous: CpuSnapshot | undefined;
   public constructor(private readonly keys: GpuHostKeyStore = new SavedGpuHostKeys()) {}
 
-  public async read(server: GpuServer, signal?: AbortSignal): Promise<RemoteGpuSample> {
+  public async read(server: GpuServer, signal?: AbortSignal, networkDevice?: string): Promise<RemoteGpuSample> {
     if (signal?.aborted) return unavailable("已暂停");
     try {
       const signature = gpuServerSignature(server);
       if (this.signature !== signature) { this.reset(); this.signature = signature; }
       const client = await this.connect(server, signal);
-      const output = await this.execute(client, remoteGpuCommand(!this.previous), signal);
+      const output = await this.execute(client, remoteGpuCommand(!this.previous, networkDevice !== undefined), signal);
       if (signal?.aborted || this.client !== client) return unavailable("已暂停");
-      const sample = parseRemoteGpuSample(output, this.previous);
+      const sample = parseRemoteGpuSample(output, this.previous, networkDevice);
       this.previous = sample.snapshot;
-      return { gpu: sample.gpu, cpu: sample.cpu, connected: true };
+      return { gpu: sample.gpu, cpu: sample.cpu, network: sample.network, connected: true };
     } catch (error) {
       this.reset();
       return unavailable(error instanceof SafeGpuError ? error.message : "无法读取远程 GPU/CPU 状态。");

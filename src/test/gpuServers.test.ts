@@ -48,6 +48,13 @@ function frame(output = "| 0 Test GPU 42% |", code = 0): string {
     "__AGENT_CENTER_STATUS_9F820A__:" + code + "\n";
 }
 
+function networkFrame(): string {
+  return frame() + "\n__AGENT_CENTER_NET_9F820A__\n" +
+    "120.05 55.55\n  eth0: 1000 10 0 0 0 0 0 0 250 2 0 0 0 0 0 0\n  ens5: 4000 12 0 0 0 0 0 0 750 4 0 0 0 0 0 0\n" +
+    "\n__AGENT_CENTER_NET_9F820A__\neth0 00000000 01010101 0003 0 0 100 00000000 0 0 0\n" +
+    "\n__AGENT_CENTER_NET_9F820A__\n";
+}
+
 test("remote CPU parser excludes guest counters, counts logical CPUs and parses framed GPU failures", () => {
   const snapshot = linuxCpuSnapshot(stat(100, 100))!;
   assert.deepEqual(snapshot, { cores: 2, total: 200, idle: 100 });
@@ -99,13 +106,22 @@ async function sshServer(response: (stream: ServerChannel, command: string) => v
 }
 
 test("real SSH transport logs in, reuses one connection and executes only the fixed read-only sampler", async t => {
-  const server = await sshServer(stream => { stream.write(frame()); stream.exit(0); stream.end(); });
+  const server = await sshServer((stream, command) => {
+    stream.write(command.includes("/proc/net/dev") ? networkFrame() : frame());
+    stream.exit(0); stream.end();
+  });
   const reader = new SshGpuReader(); t.after(async () => { reader.dispose(); await server.close(); });
-  const first = await reader.read(server.target), second = await reader.read(server.target);
+  const first = await reader.read(server.target), second = await reader.read(server.target, undefined, "");
+  const explicit = await reader.read(server.target, undefined, "ens5");
   assert.equal(first.gpu.ok, true); assert.equal(first.cpu.totalPercent, 100);
+  assert.equal(first.network, undefined);
   assert.equal(second.gpu.ok, true); assert.equal(server.logins(), 1);
-  assert.deepEqual(server.commands, [remoteGpuCommand(true), remoteGpuCommand(false)]);
-  assert.ok(server.commands.every(command => !command.includes(password)));
+  assert.deepEqual(second.network, { device: "eth0", timeMs: 120050, received: 1000n, transmitted: 250n });
+  assert.deepEqual(explicit.network, { device: "ens5", timeMs: 120050, received: 4000n, transmitted: 750n });
+  assert.deepEqual(server.commands, [remoteGpuCommand(true), remoteGpuCommand(false, true), remoteGpuCommand(false, true)]);
+  assert.ok(server.commands.every(command => !command.includes(password) && !command.includes("ens5")));
+  assert.equal(parseRemoteGpuSample(networkFrame().replace("120.05", "invalid"), undefined, "").gpu.ok, true);
+  assert.equal(parseRemoteGpuSample(networkFrame().replace("120.05", "invalid"), undefined, "").network, undefined);
 });
 
 test("SSH authentication and host-key failures have safe messages; abort closes pending sampling", async t => {

@@ -9,6 +9,7 @@ import { CodexProviderSwitcher } from "./codexProvider";
 import { GpuStatusMonitor } from "./gpuStatus";
 import { WorkspaceGpuServers } from "./gpuServerCatalog";
 import { SavedGpuHostKeys, SshGpuReader, SshGpuProbe } from "./gpuSsh";
+import { REMOTE_HEAP_COMMAND, RemoteHeapSettings } from "./remoteHeap";
 
 export function activate(context: vscode.ExtensionContext): void {
   const codexUsage = new CodexUsageMonitor();
@@ -21,6 +22,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const codexProvider = new CodexProviderSwitcher(context);
   const gpuHostKeys = new SavedGpuHostKeys(context.globalState);
   const gpu = new GpuStatusMonitor(undefined, new WorkspaceGpuServers(), new SshGpuReader(gpuHostKeys), new SshGpuProbe(gpuHostKeys));
+  const remoteHeap = new RemoteHeapSettings();
 
   context.subscriptions.push(
     codexUsage,
@@ -32,6 +34,7 @@ export function activate(context: vscode.ExtensionContext): void {
     diagnostics,
     codexProvider,
     gpu,
+    vscode.commands.registerCommand(REMOTE_HEAP_COMMAND, () => remoteHeap.open()),
     vscode.commands.registerCommand("agentStatus.showGpuMonitor", () => gpu.show()),
     vscode.commands.registerCommand("agentStatus.pauseGpuMonitor", () => gpu.pause()),
     vscode.commands.registerCommand("agentStatus.refreshGpuMonitor", () => gpu.refresh()),
@@ -76,6 +79,7 @@ export function activate(context: vscode.ExtensionContext): void {
         claude: claudeUsage.getDiagnostics(),
         clash: clashStatus.getDiagnostics(),
         network: networkStatus.getDiagnostics(),
+        networkSpeed: gpu.getNetworkDiagnostics(),
         fileWatcher: fileWatcher.getDiagnostics(),
         codexImageLinks: codexImageLinks.getDiagnostics(),
         gpu: gpu.getDiagnostics(),
@@ -84,6 +88,7 @@ export function activate(context: vscode.ExtensionContext): void {
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration("agentStatus.gpu")) gpu.reloadConfiguration();
+      if (event.affectsConfiguration("agentStatus.networkSpeed")) gpu.reloadNetworkConfiguration();
       if (event.affectsConfiguration("agentStatus.fileWatcher.enabled")) fileWatcher.scheduleStartupCheck();
       if (event.affectsConfiguration("agentStatus.codexProvider")) void codexProvider.refresh();
       if (event.affectsConfiguration("agentStatus.codexImageLinks") ||

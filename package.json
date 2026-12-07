@@ -1,8 +1,8 @@
 {
   "name": "codex-claude-agent-status",
   "displayName": "Agent Center",
-  "description": "Codex/Claude quotas, provider switching, GPU/CPU monitoring, Google connectivity, Clash controls, file-link recovery and file watcher diagnostics.",
-  "version": "0.1.51",
+  "description": "Codex/Claude quotas, provider switching, GPU/CPU monitoring, remote network speed, Google connectivity, Clash controls, file-link recovery and file watcher diagnostics.",
+  "version": "0.1.54",
   "publisher": "pengsen",
   "license": "MIT",
   "icon": "resources/images/agent-center.png",
@@ -53,6 +53,10 @@
       }
     },
     "commands": [
+      {
+        "command": "agentStatus.configureRemoteHeap",
+        "title": "Agent Center: 远程 VS Code 堆内存"
+      },
       {
         "command": "agentStatus.showGpuMonitor",
         "title": "Agent Center: Start NVIDIA GPU Monitor"
@@ -254,6 +258,17 @@
           "maximum": 86400,
           "description": "VS Code 扩展宿主的 Google 联网自动检测间隔（秒），默认 18000 秒（5 小时）；启动时检测一次，也可从状态栏悬浮卡片立即检测。与 Clash 节点测速间隔独立。"
         },
+        "agentStatus.networkSpeed.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "在 GPU 浮窗的 CPU 总占用右侧显示选中 Linux 服务器的实时下行和上行网速，随 GPU 监控每 2 秒刷新。"
+        },
+        "agentStatus.networkSpeed.interface": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "统计指定的 Linux 网卡，例如 eth0 或 ens5。留空时根据默认路由选择网卡。"
+        },
         "agentStatus.clash.enabled": {
           "type": "boolean",
           "default": true,
@@ -392,7 +407,7 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
-    "test:unit": "npm run compile && node --test out/test/core.test.js out/test/codexImageLinks.test.js out/test/codeCli.test.js out/test/textEditorLinks.test.js out/test/clash.test.js out/test/clashDiscovery.test.js out/test/clashSubscriptions.test.js out/test/clashControl.test.js out/test/network.test.js out/test/codexProvider.test.js out/test/clashDns.test.js out/test/clashNodeTests.test.js out/test/clashBestNode.test.js out/test/gpu.test.js out/test/cpu.test.js out/test/gpuServers.test.js out/test/gpuServerCatalog.test.js out/test/fileWatcher.test.js",
+    "test:unit": "npm run compile && node --test out/test/core.test.js out/test/codexImageLinks.test.js out/test/codeCli.test.js out/test/textEditorLinks.test.js out/test/clash.test.js out/test/clashDiscovery.test.js out/test/clashSubscriptions.test.js out/test/clashControl.test.js out/test/network.test.js out/test/networkSpeed.test.js out/test/codexProvider.test.js out/test/clashDns.test.js out/test/clashNodeTests.test.js out/test/clashBestNode.test.js out/test/gpu.test.js out/test/cpu.test.js out/test/gpuServers.test.js out/test/gpuServerCatalog.test.js out/test/fileWatcher.test.js out/test/remoteHeap.test.js",
     "vscode:prepublish": "npm run compile",
     "package": "npm run compile && vsce package"
   },

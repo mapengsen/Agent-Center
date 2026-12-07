@@ -5,6 +5,7 @@ import { commandLink, escapeMarkdown } from "./clashPresentation";
 import { gpuServerSignature, type GpuServer } from "./gpuServerConfig";
 import type { GpuServerCatalog } from "./gpuServerCatalog";
 import type { RemoteGpuReader, GpuServerProbe } from "./gpuSsh";
+import { formatNetworkRate, networkRatesBetween, readNetworkSample, type NetworkRates, type NetworkSample } from "./networkSpeed";
 
 const INTERVAL_MS = 2000;
 
@@ -19,6 +20,8 @@ export class GpuStatusMonitor implements vscode.Disposable {
   private watching = false;
   private result: NvidiaSmiResult | undefined;
   private cpu: CpuUsage | undefined;
+  private networkSample: NetworkSample | undefined;
+  private networkRates: NetworkRates | undefined;
   private updatedAt: Date | undefined;
   private selected: GpuServer | undefined;
   private readonly catalogSubscription: vscode.Disposable | undefined;
@@ -66,6 +69,7 @@ export class GpuStatusMonitor implements vscode.Disposable {
         const watching = this.watching;
         this.pause(); this.selected = updated;
         this.result = undefined; this.cpu = undefined; this.updatedAt = undefined;
+        this.clearNetworkSample();
         if (watching) this.resume();
       }
     }
@@ -111,6 +115,7 @@ export class GpuStatusMonitor implements vscode.Disposable {
   private resume(): void {
     if (!this.active(this.generation) || this.watching) return;
     this.cpuSampler.reset();
+    this.clearNetworkSample();
     this.watching = true;
     this.render();
     void this.refresh();
@@ -132,21 +137,35 @@ export class GpuStatusMonitor implements vscode.Disposable {
     this.pending = (async () => {
       let result: NvidiaSmiResult, cpu: CpuUsage;
       const server = this.selected, order = ++this.connectionOrder;
+      const networkDevice = this.networkDevice();
+      let network: NetworkSample | undefined;
       let connected: boolean | undefined;
-      if (this.selected && this.remote) {
-        try { const sample = await this.remote.read(this.selected, controller.signal); result = sample.gpu; cpu = sample.cpu; connected = sample.connected ?? sample.gpu.ok; }
+      if (server && this.remote) {
+        try {
+          const sample = await this.remote.read(server, controller.signal, networkDevice);
+          result = sample.gpu;
+          cpu = sample.cpu;
+          network = sample.network;
+          connected = sample.connected ?? sample.gpu.ok;
+        }
         catch { result = { ok: false, output: "", detail: "无法读取远程 GPU/CPU 状态。" }; cpu = { state: "unavailable", logicalCores: 0 }; connected = false; }
       } else {
+        const networkRead = networkDevice === undefined ? undefined : readNetworkSample(networkDevice).catch(() => undefined);
         try { result = await readNvidiaSmi(vscode.workspace.getConfiguration("agentStatus.gpu").get<string>("nvidiaSmiPath", ""), controller.signal); }
         catch { result = { ok: false, output: "", detail: "无法读取 nvidia-smi，监控已暂停。" }; }
         if (!this.active(generation) || controller.signal.aborted) return;
         // Preserve child-exit ordering when pause/resume races an in-flight read.
         cpu = await this.cpuSampler.read(controller.signal).catch((): CpuUsage => ({ state: "unavailable", logicalCores: 0 }));
+        network = await networkRead;
       }
       if (!this.active(generation) || controller.signal.aborted) return;
       if (server && connected !== undefined) this.markConnection(server, connected, order);
       this.result = result;
       this.cpu = cpu;
+      if (networkDevice === this.networkDevice()) {
+        this.networkRates = this.networkSample && network && networkRatesBetween(this.networkSample, network);
+        this.networkSample = network;
+      }
       this.updatedAt = new Date();
       if (!result.ok) { this.watching = false; this.remote?.reset(); }
       this.render();
@@ -174,7 +193,21 @@ export class GpuStatusMonitor implements vscode.Disposable {
     this.result = undefined;
     this.cpu = undefined;
     this.updatedAt = undefined;
+    this.clearNetworkSample();
     this.start();
+  }
+
+  public reloadNetworkConfiguration(): void {
+    this.clearNetworkSample();
+    this.render();
+  }
+
+  public getNetworkDiagnostics(): Record<string, unknown> {
+    return {
+      active: this.active(this.generation) && this.watching && this.networkDevice() !== undefined,
+      interface: this.networkSample?.device,
+      rates: this.networkRates,
+    };
   }
 
   public getDiagnostics(): Record<string, unknown> {
@@ -192,6 +225,17 @@ export class GpuStatusMonitor implements vscode.Disposable {
 
   private active(generation: number): boolean {
     return !this.disposed && generation === this.generation && enabled() && vscode.workspace.isTrusted;
+  }
+
+  private networkDevice(): string | undefined {
+    const settings = vscode.workspace.getConfiguration("agentStatus.networkSpeed");
+    const supported = this.selected || (process.platform === "linux" && vscode.env.remoteName);
+    return supported && settings.get("enabled", true) ? settings.get("interface", "").trim() : undefined;
+  }
+
+  private clearNetworkSample(): void {
+    this.networkSample = undefined;
+    this.networkRates = undefined;
   }
 
   private render(): void {
@@ -212,10 +256,17 @@ export class GpuStatusMonitor implements vscode.Disposable {
     }
     if (this.catalog?.detail) lines.push(escapeMarkdown(this.catalog.detail));
     const cpu = this.cpu;
+    const rates = this.networkRates;
+    const speed = this.networkDevice() === undefined ? "" : "　<code>" + (rates
+      ? `↓ ${formatNetworkRate(rates.downloadBytesPerSecond)}　↑ ${formatNetworkRate(rates.uploadBytesPerSecond)}`
+      : "↓ —　↑ —") + "</code>";
     if (cpu?.state === "ready" && [cpu.totalPercent, cpu.coresUsed, cpu.machinePercent, cpu.logicalCores].every(Number.isFinite)) {
-      lines.push('<h3><code>CPU 总占用：<span style="color:#007acc;">' + cpu.totalPercent!.toFixed(1) + "%</span></code></h3>",
+      lines.push('<h3><code>CPU 总占用：<span style="color:#007acc;">' + cpu.totalPercent!.toFixed(1) + "%</span></code>" + speed + "</h3>",
         "<pre><code>约 " + cpu.coresUsed!.toFixed(2) + " 个满载逻辑核心 / " + cpu.logicalCores + " 个逻辑核心 · 全机 " + cpu.machinePercent!.toFixed(1) + "%</code></pre>");
-    } else lines.push("```text\n" + (cpu ? "CPU 暂不可用" : "CPU 采样中…") + "\n```");
+    } else {
+      const label = cpu ? "CPU 暂不可用" : "CPU 采样中…";
+      lines.push(speed ? "<h3><code>" + label + "</code>" + speed + "</h3>" : "```text\n" + label + "\n```");
+    }
     if (!this.watching) lines.push("监控已暂停，保留最后一次结果。");
     lines.push((this.watching ? commandLink("暂停监控", "agentStatus.pauseGpuMonitor") : commandLink("继续 / 重试", "agentStatus.showGpuMonitor")) + " · " +
       commandLink("刷新一次", "agentStatus.refreshGpuMonitor") + " · " + commandLink("设置", "agentStatus.openSettings"));

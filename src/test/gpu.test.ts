@@ -101,9 +101,14 @@ async function monitorHarness(t: TestContext, multi = false) {
   let changed = () => {};
   const catalog = { servers, detail: "", reload: async () => {}, onDidChange: (listener: () => void) => { changed = listener; return { dispose: () => {} }; }, dispose: () => {} };
   const remoteCalls: Array<{ server: import("../gpuServerConfig").GpuServer; signal?: AbortSignal }> = [];
+  const networkCalls: string[] = [];
   let remoteProbe: (server: import("../gpuServerConfig").GpuServer, signal?: AbortSignal) => Promise<import("../gpuSsh").RemoteGpuSample> = async server =>
     ({ gpu: { ok: true, output: "GPU of " + server.name, detail: "采样成功" }, cpu: { state: "ready", logicalCores: 8, totalPercent: 200, machinePercent: 25, coresUsed: 2 } });
-  const remote = { read: (server: import("../gpuServerConfig").GpuServer, signal?: AbortSignal) => { remoteCalls.push({ server, signal }); return remoteProbe(server, signal); }, reset: () => {}, dispose: () => {} };
+  const remote = { read: (server: import("../gpuServerConfig").GpuServer, signal?: AbortSignal, networkDevice?: string) => {
+    remoteCalls.push({ server, signal });
+    if (networkDevice !== undefined) networkCalls.push(networkDevice);
+    return remoteProbe(server, signal);
+  }, reset: () => {}, dispose: () => {} };
   const probeCalls: Array<{ server: import("../gpuServerConfig").GpuServer; signal?: AbortSignal }> = [];
   let check: (server: import("../gpuServerConfig").GpuServer, signal?: AbortSignal) => Promise<boolean> = async () => true;
   const connectivity = { check: (server: import("../gpuServerConfig").GpuServer, signal?: AbortSignal) => { probeCalls.push({ server, signal }); return check(server, signal); }, dispose: () => {} };
@@ -128,7 +133,7 @@ async function monitorHarness(t: TestContext, multi = false) {
   vm.runInNewContext(await fs.readFile(entry, "utf8"), { module, exports: module.exports,
     require: (name: string) => name === "vscode" ? vscode : name === "./nvidiaSmi" ? {
       readNvidiaSmi: (path: string, signal?: AbortSignal) => { calls.push({ path, signal }); return probe(signal); },
-    } : realRequire(name), AbortController,
+    } : realRequire(name), AbortController, process: { platform: "win32" },
     setTimeout: (callback: () => void, delay: number) => { timers.set(++id, { callback, delay }); return id; },
     clearTimeout: (timer: number) => timers.delete(timer),
   });
@@ -139,11 +144,41 @@ async function monitorHarness(t: TestContext, multi = false) {
     timers.delete(key); timer.callback(); await flush();
   };
   return { monitor, config, vscode, bar, commands, calls, timers, tick, visible: () => visible, catalog, servers, remoteCalls, probeCalls, setCheck: (next: typeof check) => { check = next; }, changed: () => changed(),
-    tooltip: () => bar.tooltip.value as string,
+    tooltip: () => bar.tooltip.value as string, networkCalls,
     setProbe: (next: typeof probe) => { probe = next; },
     setCpuProbe: (next: typeof cpuProbe) => { cpuProbe = next; }, setRemoteProbe: (next: typeof remoteProbe) => { remoteProbe = next; } };
 }
 const flush = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+test("upload and download appear beside CPU and use only the selected host's samples", async t => {
+  const h = await monitorHarness(t, true);
+  const samples = new Map<string, number>();
+  h.setRemoteProbe(async server => {
+    const count = (samples.get(server.id) ?? 0) + 1;
+    samples.set(server.id, count);
+    return {
+      gpu: { ok: true, output: "GPU of " + server.name, detail: "采样成功" },
+      cpu: { state: "ready", totalPercent: 200, machinePercent: 25, coresUsed: 2, logicalCores: 8 },
+      network: { device: "eth0", timeMs: count * 2000, received: BigInt(count * (server.id === "server1" ? 4096 : 8192)), transmitted: BigInt(count * 256) },
+    };
+  });
+  h.monitor.start(); await flush();
+  assert.doesNotMatch(h.tooltip(), /↓/);
+  h.monitor.selectServer("server1"); await flush();
+  assert.match(h.tooltip(), /<h3>.*CPU 总占用.*<\/code>　<code>↓ —　↑ —<\/code><\/h3>/);
+  await h.tick();
+  assert.match(h.tooltip(), /<h3>.*CPU 总占用.*<\/code>　<code>↓ 2.0 KiB\/s　↑ 128 B\/s<\/code><\/h3>/);
+  assert.equal(h.monitor.getNetworkDiagnostics().interface, "eth0");
+  h.monitor.selectServer("server2"); await flush();
+  assert.match(h.tooltip(), /↓ —　↑ —/);
+  assert.doesNotMatch(h.tooltip(), /2\.0 KiB/);
+  await h.tick();
+  assert.match(h.tooltip(), /↓ 4.0 KiB\/s　↑ 128 B\/s/);
+  h.config["agentStatus.networkSpeed.enabled"] = false;
+  h.monitor.reloadNetworkConfiguration(); await h.tick();
+  assert.doesNotMatch(h.tooltip(), /↓/);
+  assert.equal(h.networkCalls.length, 4);
+});
 
 test("startup prepares a native hover without a click; GPU/CPU refresh every two seconds without opening editors", async (t) => {
   const h = await monitorHarness(t);

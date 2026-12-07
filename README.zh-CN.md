@@ -18,6 +18,8 @@ Agent Center 将 Codex / Claude 使用额度、Codex 服务商切换与历史共
 | 额度显示与刷新 | 为两个服务分别选择剩余/已使用模式，用彩色标记查看使用程度；支持点击刷新、定时刷新和失败重试。 |
 | GPU/CPU 实时监控 | 悬停 GPU 展示原生浮动卡片，移开隐藏；读取当前工作区根目录的 `可用服务器.md`，点击服务器名称切换 CPU/GPU 状态，每 2 秒更新当前选中的机器，保留暂停、继续和单次刷新。 |
 | 文件监视诊断 | 启动时验证工作区文件事件。未收到时低频复测，给大型工作区留出扫描时间。悬停可查看当前连接的相关报错。 |
+| 远程 VS Code 堆内存 | 查看 V8 实际堆上限，在 Linux Remote SSH 窗口设置或恢复服务器的堆启动参数。 |
+| 远程服务器网速 | 在 GPU 浮窗的 CPU 总占用右侧查看选中 Linux 服务器的实时下行和上行速度。 |
 | VS Code 联网检测 | 从扩展宿主只访问 Google 公开网页；收到任意 HTTP 响应显示 `✅️`，无响应显示 `❌`。图标放在 Clash 地球图标前，启动时检测一次，之后默认每 **5 小时**一次，也可手动检测。 |
 | Clash 当前节点与延迟 | 查看 Google 延迟、最终节点、完整选择链和路由模式。自动读取 Clash/Mihomo 控制器配置，识别 Linux/WSL 自定义安装目录；默认每 **5 分钟**测速一次。 |
 | 一键切换 Clash 节点 | 在右下角悬浮卡片点击节点，或打开完整节点列表搜索选择；切换后校验选择并重新测速。 |
@@ -57,6 +59,12 @@ Agent Center 将 Codex / Claude 使用额度、Codex 服务商切换与历史共
 Agent Center 启动约 90 秒后，在每个工作区根目录创建临时文件，最多等待 5 秒，看 VS Code 能否收到创建事件。每轮结束后清理探针文件和事件订阅。对于未收到事件的目录，依次等待 30 秒、1 分钟、2 分钟、4 分钟和 8 分钟后复测。收到事件或用完复测次数后停止检查。根目录不可写时，诊断会显示该目录无法自检。
 
 自检未收到事件时才查日志。远程窗口只查看最新扩展宿主连接记录之后、与受影响的工作区根目录匹配的报错。有匹配报错时，状态栏显示 **文件监视异常**，悬停可查看详情或 **重新加载窗口**。没有匹配报错时，复测期间显示 **等待文件监视**，复测结束后仍未收到事件则显示 **文件监视未确认**。**Agent Center: Show Diagnostics** 的 `fileWatcher` 字段列出自检结果。可通过 `agentStatus.fileWatcher.enabled` 关闭检测。
+
+## 远程 VS Code 堆内存
+
+在 Linux Remote SSH 窗口的命令面板运行 **Agent Center: 远程 VS Code 堆内存**。**查看运行状态** 会显示扩展宿主实测的 V8 堆上限、扩展宿主与 Server 的堆启动参数，以及 `/etc/environment` 中的已保存值。
+
+在 **设置堆内存上限** 中输入 MiB，例如 `16384` 对应 16 GiB。确认后插件会在 `/etc` 备份原文件，再更新 `INSPECT`。此方式要求 SSH 启动环境读取 `/etc/environment`，且 Server 启动脚本支持 `INSPECT`。保存需要替换该文件及在 `/etc` 创建文件的权限。通过 SSH 重新启动远程 VS Code Server 后，再打开命令验证。**恢复原 INSPECT 配置** 只恢复插件修改前的 `INSPECT` 项，保留其他变量后来的编辑。
 
 ## GPU/CPU 实时监控
 
@@ -105,6 +113,12 @@ h20*8：ssh -i ~/.ssh/id_rsa user@gpu3.example -p 22
 Codex 优先显示短窗口，短窗口不可用时显示长窗口；Claude 优先显示 5 小时窗口，悬停中显示接口提供的其他 7 天、Opus 和 Sonnet 窗口。重置时间使用插件运行环境的时区，远程服务器与本机时区不同时可能显示不同时间。手动额度刷新显示动画，后台刷新保留当前状态。
 
 Codex 默认读取 `CODEX_HOME/auth.json` 或 `~/.codex/auth.json`，Claude 默认读取 `CLAUDE_CONFIG_DIR/.credentials.json` 或 `~/.claude/.credentials.json`。可用 `agentStatus.codex.credentialsPath`、`agentStatus.claude.credentialsPath` 覆盖路径；各服务还有 `enabled`、`usageDisplayMode`、`usageUpdateIntervalSeconds` 和可选的 HTTP/HTTPS `proxyUrl` 设置。额度功能使用已有登录会话请求服务的额度接口；Google 联网检测独立运行，无需登录。
+
+## 远程服务器网速
+
+悬停 **GPU**，在 **CPU 总占用** 右侧查看 `↓ 2.4 MiB/s  ↑ 350 B/s`。当选中 **当前机器** 时，Remote SSH、WSL 和 Linux 容器窗口读取扩展宿主的网速。点击列表中的服务器时，读数随之切换。首次读取用于建立基准，第二次采样后显示网速。采样沿用 GPU 监控的 2 秒间隔，统计网卡上所有进程的收发流量。
+
+默认按路由选择网卡，优先使用 IPv4 默认路由，也可通过 `agentStatus.networkSpeed.interface` 指定网卡，例如 `eth0`。将 `agentStatus.networkSpeed.enabled` 设为 `false` 可隐藏网速并停止网卡采样。**Agent Center: Show Diagnostics** 的 `networkSpeed` 字段显示采样网卡和最近读数。
 
 ## Google 网页联网检测
 
@@ -261,6 +275,7 @@ Agent Center 只读取当前窗口原有 `Codex.log` 的新增内容，启动时
 | Agent Center: Remove Clash Subscription | 确认删除订阅，必要时自动切换或停止 Clash。 |
 | Agent Center: Restart Codex File Link Listener | 重启日志定位与文本标签页补开监听。 |
 | Agent Center: Show Diagnostics | 在 Agent Center 输出面板查看全部功能的诊断结果。 |
+| Agent Center: 远程 VS Code 堆内存 | 查看实际堆上限、设置上限或恢复原 `INSPECT` 项。 |
 | Agent Center: Open Settings | 打开插件设置。 |
 
 ## 功能设置与诊断
@@ -275,6 +290,7 @@ Agent Center 只读取当前窗口原有 `Codex.log` 的新增内容，启动时
 | Codex 额度 | `agentStatus.codex.enabled` | `credentialsPath`、`usageDisplayMode`、`usageUpdateIntervalSeconds`、`proxyUrl` |
 | Claude 额度 | `agentStatus.claude.enabled` | `credentialsPath`、`usageDisplayMode`、`usageUpdateIntervalSeconds`、`proxyUrl` |
 | 扩展宿主 Google 联网检测 | `agentStatus.network.enabled` | `testTimeoutMs`、`updateIntervalSeconds` |
+| 远程服务器网速 | `agentStatus.networkSpeed.enabled` | `interface` |
 | Clash 节点与订阅 | `agentStatus.clash.enabled` | `configPath`、`controller`、`secret`、`installDirectory`、`group`、`testTimeoutMs`、`updateIntervalSeconds` |
 | Codex 文件链接补开 | `agentStatus.codexImageLinks.enabled` | `extensions`、`reopenTextDocuments`、`logFile` |
 
@@ -305,6 +321,10 @@ npm run package
 ## 更新日志
 
 各版本完整变更见[完整更新日志](CHANGELOG.md)。
+
+### 0.1.52 - 2026-11-27
+
+- 新增 Linux Remote SSH 堆内存设置与运行状态验证。
 
 ### 0.1.51 - 2026-11-22
 

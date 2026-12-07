@@ -1,5 +1,26 @@
 # Changelog / 更新日志
 
+## 0.1.54 - 2026-12-07
+
+### Changed / 调整
+
+- Place the download and upload rates on the CPU summary row in the GPU hover and sample the selected Linux server over the existing monitoring connection.
+- 将上下行网速移到 GPU 浮窗的 CPU 总占用右侧，通过现有监控连接采样当前选中的 Linux 服务器。
+
+## 0.1.53 - 2026-12-07
+
+### Added / 新增
+
+- Display live download and upload rates for the current remote Linux host in the status bar. Read interface byte counters every two seconds, with an optional interface override.
+- 在状态栏显示当前远程 Linux 主机的实时下行和上行速度，每 2 秒读取一次网卡计数器，支持指定网卡。
+
+## 0.1.52 - 2026-11-27
+
+### Added / 新增
+
+- View the V8 heap limit and configure or restore the Remote SSH server's heap startup option on Linux.
+- 在 Linux Remote SSH 窗口查看 V8 实际堆上限，配置或恢复远程 Server 的堆启动参数。
+
 ## 0.1.51 - 2026-11-22
 
 ### Fixed / 修复

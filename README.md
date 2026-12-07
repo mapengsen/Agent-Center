@@ -18,6 +18,8 @@ Agent Center puts Codex and Claude usage quotas, Codex provider switching with s
 | Quota display and refresh | Choose remaining/used mode for each provider, see colored usage markers, click to refresh, and use automatic refresh with failure retries. |
 | Live GPU/CPU monitor | Hover over GPU for a native floating card; move away to hide it. Read `可用服务器.md` from the current workspace root and click a server name to switch CPU/GPU monitoring. Refresh the selected machine every two seconds, with pause/resume and single refresh. |
 | File watcher diagnostics | Check that the existing workspace watcher delivers file events. Give slow startup scans time to finish and show matching current-session errors with a reload action. |
+| Remote VS Code heap | View the actual V8 heap limit and configure or restore the Linux Remote SSH server's heap startup option. |
+| Remote network speed | See the selected Linux host's download and upload rates next to CPU usage in the GPU hover. |
 | VS Code internet connectivity | Request only Google's public website from the extension host. Any HTTP response shows `✅️`; no response shows `❌`. The single icon sits before the Clash globe. Checks run at startup and every **5 hours**, with manual checks available. |
 | Clash node and latency | See Google latency, the final active node, nested selection chain and routing mode. Read controller settings automatically from Clash/Mihomo, including custom Linux/WSL installations. Default test interval: **5 minutes**. |
 | Switch Clash nodes | Click a node in the bottom-right hover card or search the full node list. Verify the selection and test latency after switching. |
@@ -57,6 +59,12 @@ The image shows the quota items. A combined connectivity and Clash example is `�
 Agent Center waits about 90 seconds after startup, creates a temporary file in each workspace root, and waits up to five seconds for VS Code to report its creation. Each check cleans up the temporary files and event listener. A root that misses the event is retried after 30 seconds, then after 1, 2, 4 and 8 minutes. Checks stop as soon as VS Code delivers the events, or after the last retry. An unwritable root is reported as unavailable in diagnostics.
 
 A missed event triggers a bounded log read. For Remote SSH, WSL and Dev Containers, the diagnostic looks after the latest extension-host connection record and matches only affected workspace roots. A matching error shows **文件监视异常** and offers **重新加载窗口**. Without a matching error, the status bar shows **等待文件监视** while retries remain and **文件监视未确认** when the checks end. **Agent Center: Show Diagnostics** lists the probe results under `fileWatcher`. Disable the check with `agentStatus.fileWatcher.enabled`.
+
+## Remote VS Code heap
+
+In a Linux Remote SSH window, run **Agent Center: 远程 VS Code 堆内存** from the Command Palette. **查看运行状态** shows the live V8 heap limit, the arguments of the extension host and its server, and the value saved in `/etc/environment`.
+
+**设置堆内存上限** takes a value in MiB, such as `16384` for 16 GiB. The extension makes a private backup next to `/etc/environment` and updates `INSPECT` after you confirm. The SSH launch environment must read this file and the server launcher must accept `INSPECT`. Saving requires permission to replace the file and create files in `/etc`. Start a new remote VS Code Server through SSH and reopen the command to verify the result. **恢复原 INSPECT 配置** restores the original entry and preserves later edits to other variables.
 
 ## Live GPU/CPU monitoring
 
@@ -105,6 +113,12 @@ Status items use compact text such as `5% left | 10-17 11:24` or `5% used | 10-1
 Codex displays the short window when available, falling back to the long window. Claude prefers its 5-hour window and shows other returned 7-day, Opus and Sonnet windows in the hover. Reset timestamps use the extension host's time zone, which can differ between a remote server and your local computer. Manual quota refreshes show an animation; background refreshes retain the current display.
 
 Credentials are read from `CODEX_HOME/auth.json` or `~/.codex/auth.json` for Codex, and `CLAUDE_CONFIG_DIR/.credentials.json` or `~/.claude/.credentials.json` for Claude. Override them with `agentStatus.codex.credentialsPath` or `agentStatus.claude.credentialsPath`. Each provider also has `enabled`, `usageDisplayMode`, `usageUpdateIntervalSeconds` and an optional HTTP/HTTPS `proxyUrl` setting. Quota requests use the existing logged-in session and the provider's quota endpoint; the Google connectivity probe is separate and needs no login.
+
+## Remote network speed
+
+Hover over **GPU** to see `↓ 2.4 MiB/s  ↑ 350 B/s` next to total CPU usage. With **当前机器** selected in a Remote SSH, WSL, or Linux container window, the rates are for the extension host. When you select a server from the list, the rates follow that server. The first rate appears after two samples. Sampling follows the GPU monitor's two-second interval and reads kernel counters for all traffic on the interface.
+
+The extension uses the default-route interface, preferring IPv4 when present. Set `agentStatus.networkSpeed.interface` (for example, `eth0`) to use a specific interface. Set `agentStatus.networkSpeed.enabled` to `false` to hide the rates and stop network sampling. **Agent Center: Show Diagnostics** includes the sampled interface and latest rates under `networkSpeed`.
 
 ## Google website connectivity
 
@@ -261,6 +275,7 @@ Open the command palette with `Ctrl+Shift+P` / `Cmd+Shift+P` and search for **Ag
 | Agent Center: Remove Clash Subscription | Confirm deletion, switching or stopping Clash when needed. |
 | Agent Center: Restart Codex File Link Listener | Restart log detection and text-tab recovery. |
 | Agent Center: Show Diagnostics | Inspect all monitors in the Agent Center output channel. |
+| Agent Center: 远程 VS Code 堆内存 | View the running heap limit, configure a limit in MiB, or restore the original `INSPECT` entry. |
 | Agent Center: Open Settings | Open this extension's settings. |
 
 ## Feature settings and diagnostics
@@ -275,6 +290,7 @@ Search for **Agent Center** in Settings, or run **Agent Center: Open Settings**.
 | Codex quota | `agentStatus.codex.enabled` | `credentialsPath`, `usageDisplayMode`, `usageUpdateIntervalSeconds`, `proxyUrl` |
 | Claude quota | `agentStatus.claude.enabled` | `credentialsPath`, `usageDisplayMode`, `usageUpdateIntervalSeconds`, `proxyUrl` |
 | Extension-host Google check | `agentStatus.network.enabled` | `testTimeoutMs`, `updateIntervalSeconds` |
+| Remote network speed | `agentStatus.networkSpeed.enabled` | `interface` |
 | Clash nodes and subscriptions | `agentStatus.clash.enabled` | `configPath`, `controller`, `secret`, `installDirectory`, `group`, `testTimeoutMs`, `updateIntervalSeconds` |
 | Codex file-link recovery | `agentStatus.codexImageLinks.enabled` | `extensions`, `reopenTextDocuments`, `logFile` |
 
@@ -305,6 +321,10 @@ Packaging creates `codex-claude-agent-status-<version>.vsix`. To produce the ful
 ## Changelog
 
 See [the complete changelog](CHANGELOG.md) for every release.
+
+### 0.1.52 - 2026-11-27
+
+- Add live heap verification and heap configuration for Linux Remote SSH servers.
 
 ### 0.1.51 - 2026-11-22
 
