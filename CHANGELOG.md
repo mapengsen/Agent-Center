@@ -1,5 +1,12 @@
 # Changelog / 更新日志
 
+## 0.1.55 - 2026-12-10
+
+### Added / 新增
+
+- Show remaining Gemini model quota and reset times from Antigravity CLI in the VS Code status bar.
+- 从 Antigravity CLI 读取 Gemini 模型的剩余额度，在 VS Code 状态栏显示剩余量和重置时间。
+
 ## 0.1.54 - 2026-12-07
 
 ### Changed / 调整

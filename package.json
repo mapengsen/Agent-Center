@@ -1,8 +1,8 @@
 {
   "name": "codex-claude-agent-status",
   "displayName": "Agent Center",
-  "description": "Codex/Claude quotas, provider switching, GPU/CPU monitoring, remote network speed, Google connectivity, Clash controls, file-link recovery and file watcher diagnostics.",
-  "version": "0.1.54",
+  "description": "Codex, Claude and Gemini quotas, Codex provider switching, GPU/CPU and network monitoring, Google connectivity, Clash controls, file-link recovery and file watcher diagnostics.",
+  "version": "0.1.55",
   "publisher": "pengsen",
   "license": "MIT",
   "icon": "resources/images/agent-center.png",
@@ -144,6 +144,10 @@
       {
         "command": "agentStatus.chooseClaudeUsageDisplayMode",
         "title": "Agent Center: Choose Claude Usage Display"
+      },
+      {
+        "command": "agentStatus.refreshGeminiUsage",
+        "title": "Agent Center: Refresh Gemini Usage"
       },
       {
         "command": "agentStatus.showDiagnostics",
@@ -391,6 +395,24 @@
           "scope": "machine-overridable",
           "description": "当前环境请求 Claude 额度时使用的 HTTP/HTTPS 代理，例如 http://127.0.0.1:7890。留空时保留环境代理行为。"
         },
+        "agentStatus.gemini.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "在状态栏显示 Antigravity 中 Gemini 模型的剩余额度。需要在当前环境用 Google 账号登录 Antigravity CLI 1.5.22 或更新版本。"
+        },
+        "agentStatus.gemini.cliPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine",
+          "description": "当前扩展宿主中 agy 的绝对路径。留空时查找官方默认安装目录及 PATH。Windows 上可指定 agy.exe。"
+        },
+        "agentStatus.gemini.usageUpdateIntervalSeconds": {
+          "type": "number",
+          "default": 300,
+          "minimum": 30,
+          "maximum": 86400,
+          "description": "Gemini 额度自动刷新间隔（秒），默认 5 分钟。点击状态项可立即刷新。"
+        },
         "agentStatus.codexProvider.enabled": {
           "type": "boolean",
           "default": true,
@@ -407,7 +429,7 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
-    "test:unit": "npm run compile && node --test out/test/core.test.js out/test/codexImageLinks.test.js out/test/codeCli.test.js out/test/textEditorLinks.test.js out/test/clash.test.js out/test/clashDiscovery.test.js out/test/clashSubscriptions.test.js out/test/clashControl.test.js out/test/network.test.js out/test/networkSpeed.test.js out/test/codexProvider.test.js out/test/clashDns.test.js out/test/clashNodeTests.test.js out/test/clashBestNode.test.js out/test/gpu.test.js out/test/cpu.test.js out/test/gpuServers.test.js out/test/gpuServerCatalog.test.js out/test/fileWatcher.test.js out/test/remoteHeap.test.js",
+    "test:unit": "npm run compile && node --test out/test/core.test.js out/test/geminiQuota.test.js out/test/codexImageLinks.test.js out/test/codeCli.test.js out/test/textEditorLinks.test.js out/test/clash.test.js out/test/clashDiscovery.test.js out/test/clashSubscriptions.test.js out/test/clashControl.test.js out/test/network.test.js out/test/networkSpeed.test.js out/test/codexProvider.test.js out/test/clashDns.test.js out/test/clashNodeTests.test.js out/test/clashBestNode.test.js out/test/gpu.test.js out/test/cpu.test.js out/test/gpuServers.test.js out/test/gpuServerCatalog.test.js out/test/fileWatcher.test.js out/test/remoteHeap.test.js",
     "vscode:prepublish": "npm run compile",
     "package": "npm run compile && vsce package"
   },

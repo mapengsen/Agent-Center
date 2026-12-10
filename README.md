@@ -2,7 +2,7 @@
 
 Language: <a href="https://github.com/mapengsen/Agent-Center/tree/main">English (default)</a> | <a href="https://github.com/mapengsen/Agent-Center/blob/main/README.zh-CN.md">简体中文</a>
 
-Agent Center puts Codex and Claude usage quotas, Codex provider switching with shared history, live GPU/CPU monitoring, VS Code internet connectivity, and Clash/Mihomo controls in the status bar. It also recovers file links from Codex conversations through `code -r`. It supports local workspaces, Remote SSH, WSL and Dev Containers.
+Agent Center puts Codex, Claude and Gemini usage quotas, Codex provider switching with shared history, live GPU/CPU monitoring, VS Code internet connectivity, and Clash/Mihomo controls in the status bar. It also recovers file links from Codex conversations through `code -r`. It supports local workspaces, Remote SSH, WSL and Dev Containers.
 
 **GitHub**: [github.com/mapengsen/Agent-Center](https://github.com/mapengsen/Agent-Center)
 
@@ -15,6 +15,7 @@ Agent Center puts Codex and Claude usage quotas, Codex provider switching with s
 | Codex provider switching and shared history | Choose official ChatGPT login or directly select a configured API such as `beeapi`, with no repeated typing. Manual ID entry and first-use API setup remain available. Every switch makes all indexed local history available to the selected provider, with backups and failure recovery. |
 | Codex usage quotas | See remaining or used percentages, short/long windows, reset times, account email and plan in the status bar and hover. |
 | Claude usage quotas | Inspect 5-hour, 7-day, Opus and Sonnet windows when returned by the service, plus subscription and reset details. |
+| Gemini usage quotas | See remaining Gemini model quota and reset times from a signed-in Antigravity CLI. |
 | Quota display and refresh | Choose remaining/used mode for each provider, see colored usage markers, click to refresh, and use automatic refresh with failure retries. |
 | Live GPU/CPU monitor | Hover over GPU for a native floating card; move away to hide it. Read `可用服务器.md` from the current workspace root and click a server name to switch CPU/GPU monitoring. Refresh the selected machine every two seconds, with pause/resume and single refresh. |
 | File watcher diagnostics | Check that the existing workspace watcher delivers file events. Give slow startup scans time to finish and show matching current-session errors with a reload action. |
@@ -44,6 +45,7 @@ Agent Center puts Codex and Claude usage quotas, Codex provider switching with s
 | --- | --- | --- |
 | Codex quota | At startup, three more checks 60 seconds apart, then every **2 minutes (120 seconds)**; failed regular checks retry every 30 seconds, up to five attempts per cycle. | Click the quota item or use its refresh command. |
 | Claude quota | At startup, three more checks 60 seconds apart, then every **15 minutes**; failed regular checks retry every 30 seconds, up to five attempts per cycle. | Click the quota item or use its refresh command. |
+| Gemini quota | At startup, then every **5 minutes**. | Click the Gemini quota or run **Agent Center: Refresh Gemini Usage**. |
 | VS Code host → Google | At startup, then every **5 hours**, and immediately after a successful subscription update. | Choose “立即检测联网” in the hover card. |
 | Clash node → Google | At startup, then every **5 minutes**; also after node or subscription switches. Successful subscription updates additionally test all loaded nodes in parallel. | Choose “刷新测速” in the hover card. |
 | Current subscription DNS cache | Cache on discovery, then refresh every **5 days**, checking overdue work after reconnecting. Failed downloads retain prior data and retry at most hourly. Requires the extension to be running. | “DNS 使用订阅配置” always tries a fresh download before falling back to cache. |
@@ -113,6 +115,12 @@ Status items use compact text such as `5% left | 10-17 11:24` or `5% used | 10-1
 Codex displays the short window when available, falling back to the long window. Claude prefers its 5-hour window and shows other returned 7-day, Opus and Sonnet windows in the hover. Reset timestamps use the extension host's time zone, which can differ between a remote server and your local computer. Manual quota refreshes show an animation; background refreshes retain the current display.
 
 Credentials are read from `CODEX_HOME/auth.json` or `~/.codex/auth.json` for Codex, and `CLAUDE_CONFIG_DIR/.credentials.json` or `~/.claude/.credentials.json` for Claude. Override them with `agentStatus.codex.credentialsPath` or `agentStatus.claude.credentialsPath`. Each provider also has `enabled`, `usageDisplayMode`, `usageUpdateIntervalSeconds` and an optional HTTP/HTTPS `proxyUrl` setting. Quota requests use the existing logged-in session and the provider's quota endpoint; the Google connectivity probe is separate and needs no login.
+
+## Gemini usage quotas
+
+Install Antigravity CLI 1.5.22 or later in the environment running Agent Center and sign in with a Google account. Run `agy usage` in that environment to check that your plan returns model quotas. The extension runs `agy usage --json` in the background using the CLI's existing login. For Remote SSH, WSL or containers, run the CLI on the extension host. [Antigravity CLI documentation](https://antigravity.google/docs/cli/commands/usage/)
+
+The status bar shows the remaining Gemini model quota, preferring the five-hour window when available. Hover to see the quota windows and any reset times returned by the CLI. Click to refresh, or use **Agent Center: Refresh Gemini Usage**. Automatic refresh defaults to five minutes. For API key usage, see [Google AI Studio](https://aistudio.google.com/).
 
 ## Remote network speed
 
@@ -258,6 +266,7 @@ Open the command palette with `Ctrl+Shift+P` / `Cmd+Shift+P` and search for **Ag
 | Agent Center: Refresh Codex Usage | Refresh the current environment's Codex quota. |
 | Agent Center: Choose Codex Usage Display | Choose remaining or used percentage for Codex. |
 | Agent Center: Refresh Claude Usage | Refresh the current environment's Claude quota. |
+| Agent Center: Refresh Gemini Usage | Refresh the current environment's Gemini quota from Antigravity CLI. |
 | Agent Center: Choose Claude Usage Display | Choose remaining or used percentage for Claude. |
 | Agent Center: Test Google Website Connectivity | Run the extension-host Google check immediately. |
 | Agent Center: Refresh Clash Node Speed | Read Clash state and test the selected node's Google latency. |
@@ -291,6 +300,7 @@ Search for **Agent Center** in Settings, or run **Agent Center: Open Settings**.
 | Claude quota | `agentStatus.claude.enabled` | `credentialsPath`, `usageDisplayMode`, `usageUpdateIntervalSeconds`, `proxyUrl` |
 | Extension-host Google check | `agentStatus.network.enabled` | `testTimeoutMs`, `updateIntervalSeconds` |
 | Remote network speed | `agentStatus.networkSpeed.enabled` | `interface` |
+| Gemini quota | `agentStatus.gemini.enabled` | `cliPath`, `usageUpdateIntervalSeconds` |
 | Clash nodes and subscriptions | `agentStatus.clash.enabled` | `configPath`, `controller`, `secret`, `installDirectory`, `group`, `testTimeoutMs`, `updateIntervalSeconds` |
 | Codex file-link recovery | `agentStatus.codexImageLinks.enabled` | `extensions`, `reopenTextDocuments`, `logFile` |
 

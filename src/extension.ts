@@ -1,6 +1,7 @@
 import * as vscode from "vscode";
 import { ClaudeUsageMonitor } from "./claudeUsage";
 import { CodexUsageMonitor } from "./codexUsage";
+import { GeminiUsageMonitor, REFRESH_GEMINI_COMMAND } from "./geminiUsage";
 import { CodexImageLinkMonitor } from "./codexImageLinks";
 import { ClashStatusMonitor } from "./clashStatus";
 import { NetworkStatusMonitor } from "./networkStatus";
@@ -14,6 +15,7 @@ import { REMOTE_HEAP_COMMAND, RemoteHeapSettings } from "./remoteHeap";
 export function activate(context: vscode.ExtensionContext): void {
   const codexUsage = new CodexUsageMonitor();
   const claudeUsage = new ClaudeUsageMonitor();
+  const geminiUsage = new GeminiUsageMonitor();
   const codexImageLinks = new CodexImageLinkMonitor(context);
   const clashStatus = new ClashStatusMonitor(() => networkStatus.refreshAfterProxyChange());
   const networkStatus = new NetworkStatusMonitor((status) => clashStatus.setNetworkStatus(status));
@@ -27,6 +29,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     codexUsage,
     claudeUsage,
+    geminiUsage,
     codexImageLinks,
     clashStatus,
     networkStatus,
@@ -62,6 +65,7 @@ export function activate(context: vscode.ExtensionContext): void {
       () => codexUsage.chooseDisplayMode(),
     ),
     vscode.commands.registerCommand("agentStatus.refreshClaudeUsage", () => claudeUsage.refresh("manual")),
+    vscode.commands.registerCommand(REFRESH_GEMINI_COMMAND, () => geminiUsage.refresh(true)),
     vscode.commands.registerCommand(
       "agentStatus.chooseClaudeUsageDisplayMode",
       () => claudeUsage.chooseDisplayMode(),
@@ -77,6 +81,7 @@ export function activate(context: vscode.ExtensionContext): void {
         codex: codexUsage.getDiagnostics(),
         codexProvider: codexProvider.getDiagnostics(),
         claude: claudeUsage.getDiagnostics(),
+        gemini: geminiUsage.getDiagnostics(),
         clash: clashStatus.getDiagnostics(),
         network: networkStatus.getDiagnostics(),
         networkSpeed: gpu.getNetworkDiagnostics(),
@@ -87,6 +92,7 @@ export function activate(context: vscode.ExtensionContext): void {
       diagnostics.show(true);
     }),
     vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration("agentStatus.gemini")) geminiUsage.reloadConfiguration();
       if (event.affectsConfiguration("agentStatus.gpu")) gpu.reloadConfiguration();
       if (event.affectsConfiguration("agentStatus.networkSpeed")) gpu.reloadNetworkConfiguration();
       if (event.affectsConfiguration("agentStatus.fileWatcher.enabled")) fileWatcher.scheduleStartupCheck();
@@ -132,6 +138,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      geminiUsage.reloadConfiguration();
       void codexImageLinks.restart();
       clashStatus.reloadConfiguration();
       networkStatus.reloadConfiguration();
@@ -144,6 +151,7 @@ export function activate(context: vscode.ExtensionContext): void {
   codexUsage.start();
   codexProvider.start();
   claudeUsage.start();
+  geminiUsage.reloadConfiguration();
   void codexImageLinks.restart();
   clashStatus.start();
   networkStatus.start();

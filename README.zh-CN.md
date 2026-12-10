@@ -2,7 +2,7 @@
 
 语言：<a href="https://github.com/mapengsen/Agent-Center/tree/main">English（默认）</a> | <a href="https://github.com/mapengsen/Agent-Center/blob/main/README.zh-CN.md">简体中文</a>
 
-Agent Center 将 Codex / Claude 使用额度、Codex 服务商切换与历史共用、GPU/CPU 监控、VS Code 联网状态、Clash/Mihomo 节点与订阅管理集中到状态栏，并通过 `code -r` 辅助打开 Codex 对话中的文件链接。支持本地工作区、Remote SSH、WSL 和开发容器。
+Agent Center 将 Codex / Claude / Gemini 使用额度、Codex 服务商切换与历史共用、GPU/CPU 监控、VS Code 联网状态、Clash/Mihomo 节点与订阅管理集中到状态栏，并通过 `code -r` 辅助打开 Codex 对话中的文件链接。支持本地工作区、Remote SSH、WSL 和开发容器。
 
 **GitHub**: [github.com/mapengsen/Agent-Center](https://github.com/mapengsen/Agent-Center)
 
@@ -15,6 +15,7 @@ Agent Center 将 Codex / Claude 使用额度、Codex 服务商切换与历史共
 | Codex 服务商切换与历史共用 | 选择官方 ChatGPT 登录，或直接点选已配置的 `beeapi` 等 API，无需重复输入。保留手动输入 ID 和首次 API 配置入口；切换后全部已索引本地历史对所选服务商可见，切换前备份，失败恢复。 |
 | Codex 使用额度 | 查看剩余或已使用百分比、短窗口与长窗口、重置时间，以及账户邮箱和套餐。 |
 | Claude 使用额度 | 查看接口返回的 5 小时、7 天、Opus、Sonnet 额度窗口，以及订阅和重置时间。 |
+| Gemini 使用额度 | 从已登录的 Antigravity CLI 读取 Gemini 模型的剩余额度和重置时间。 |
 | 额度显示与刷新 | 为两个服务分别选择剩余/已使用模式，用彩色标记查看使用程度；支持点击刷新、定时刷新和失败重试。 |
 | GPU/CPU 实时监控 | 悬停 GPU 展示原生浮动卡片，移开隐藏；读取当前工作区根目录的 `可用服务器.md`，点击服务器名称切换 CPU/GPU 状态，每 2 秒更新当前选中的机器，保留暂停、继续和单次刷新。 |
 | 文件监视诊断 | 启动时验证工作区文件事件。未收到时低频复测，给大型工作区留出扫描时间。悬停可查看当前连接的相关报错。 |
@@ -44,6 +45,7 @@ Agent Center 将 Codex / Claude 使用额度、Codex 服务商切换与历史共
 | --- | --- | --- |
 | Codex 额度 | 启动时刷新，之后每 60 秒再刷新 3 次，再按 **2 分钟（120 秒）**间隔刷新；常规阶段失败每 30 秒重试，单轮最多 5 次。 | 点击对应额度项，或使用刷新命令。 |
 | Claude 额度 | 启动时刷新，之后每 60 秒再刷新 3 次，再按 **15 分钟**间隔刷新；常规阶段失败每 30 秒重试，单轮最多 5 次。 | 点击对应额度项，或使用刷新命令。 |
+| Gemini 额度 | 启动时刷新，之后每 **5 分钟**刷新。 | 点击 Gemini 额度，或运行 **Agent Center: Refresh Gemini Usage**。 |
 | VS Code 扩展宿主 → Google | 启动时检测一次，之后每 **5 小时**一次；更新订阅成功后立即重测。 | 悬浮卡片中的“立即检测联网”。 |
 | Clash 节点 → Google | 启动时测速，之后每 **5 分钟**一次；切换节点或订阅后也会测速，更新订阅成功后追加全部节点并行测速。 | 悬浮卡片中的“刷新测速”。 |
 | 当前订阅 DNS 缓存 | 首次识别安装时缓存，之后每 **5 天**更新；VS Code 关闭期间不运行，重新连接后检查并补更。下载失败保留旧缓存，后台最多每小时重试一次。 | “DNS 使用订阅配置”始终先尝试下载最新值，失败再用缓存。 |
@@ -113,6 +115,12 @@ h20*8：ssh -i ~/.ssh/id_rsa user@gpu3.example -p 22
 Codex 优先显示短窗口，短窗口不可用时显示长窗口；Claude 优先显示 5 小时窗口，悬停中显示接口提供的其他 7 天、Opus 和 Sonnet 窗口。重置时间使用插件运行环境的时区，远程服务器与本机时区不同时可能显示不同时间。手动额度刷新显示动画，后台刷新保留当前状态。
 
 Codex 默认读取 `CODEX_HOME/auth.json` 或 `~/.codex/auth.json`，Claude 默认读取 `CLAUDE_CONFIG_DIR/.credentials.json` 或 `~/.claude/.credentials.json`。可用 `agentStatus.codex.credentialsPath`、`agentStatus.claude.credentialsPath` 覆盖路径；各服务还有 `enabled`、`usageDisplayMode`、`usageUpdateIntervalSeconds` 和可选的 HTTP/HTTPS `proxyUrl` 设置。额度功能使用已有登录会话请求服务的额度接口；Google 联网检测独立运行，无需登录。
+
+## Gemini 使用额度
+
+在运行 Agent Center 的同一环境安装 Antigravity CLI 1.5.22 或更新版本，并用 Google 账号登录。先运行 `agy usage` 确认账号有可查询的模型额度，插件会沿用 CLI 登录，通过 `agy usage --json` 查询。使用 Remote SSH、WSL 或开发容器时，在对应扩展宿主安装并登录 CLI。 [Antigravity 官方文档](https://antigravity.google/docs/cli/commands/usage/)
+
+状态栏优先显示 Gemini 的 5 小时剩余额度。悬停可查看 CLI 返回的各窗口和重置时间。默认每 5 分钟自动刷新，也可点击状态项或运行 **Agent Center: Refresh Gemini Usage**。通过 API Key 使用 Gemini 时，可以在 [Google AI Studio](https://aistudio.google.com/) 查看 Key 用量。
 
 ## 远程服务器网速
 
@@ -258,6 +266,7 @@ Agent Center 只读取当前窗口原有 `Codex.log` 的新增内容，启动时
 | Agent Center: Refresh Codex Usage | 立即刷新当前环境的 Codex 额度。 |
 | Agent Center: Choose Codex Usage Display | 选择 Codex 显示剩余或已使用百分比。 |
 | Agent Center: Refresh Claude Usage | 立即刷新当前环境的 Claude 额度。 |
+| Agent Center: Refresh Gemini Usage | 通过 Antigravity CLI 立即刷新当前环境的 Gemini 额度。 |
 | Agent Center: Choose Claude Usage Display | 选择 Claude 显示剩余或已使用百分比。 |
 | Agent Center: Test Google Website Connectivity | 立即运行扩展宿主的 Google 联网检测。 |
 | Agent Center: Refresh Clash Node Speed | 刷新 Clash 状态并检测当前选择节点的 Google 延迟。 |
@@ -291,6 +300,7 @@ Agent Center 只读取当前窗口原有 `Codex.log` 的新增内容，启动时
 | Claude 额度 | `agentStatus.claude.enabled` | `credentialsPath`、`usageDisplayMode`、`usageUpdateIntervalSeconds`、`proxyUrl` |
 | 扩展宿主 Google 联网检测 | `agentStatus.network.enabled` | `testTimeoutMs`、`updateIntervalSeconds` |
 | 远程服务器网速 | `agentStatus.networkSpeed.enabled` | `interface` |
+| Gemini 额度 | `agentStatus.gemini.enabled` | `cliPath`、`usageUpdateIntervalSeconds` |
 | Clash 节点与订阅 | `agentStatus.clash.enabled` | `configPath`、`controller`、`secret`、`installDirectory`、`group`、`testTimeoutMs`、`updateIntervalSeconds` |
 | Codex 文件链接补开 | `agentStatus.codexImageLinks.enabled` | `extensions`、`reopenTextDocuments`、`logFile` |
 
