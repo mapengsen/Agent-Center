@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
 import * as path from "node:path";
-import { buildProviderConfig, type NewApiProvider } from "./codexProviderConfig";
+import { buildProviderConfig, parseCodexConfig, type NewApiProvider } from "./codexProviderConfig";
+import { buildProviderEdit, type ProviderEdit } from "./codexProviderEdit";
 
 export interface PythonCommand { executable: string; args: string[] }
 export interface ProviderSwitchResult {
@@ -38,7 +39,7 @@ export async function findPython(explicit = ""): Promise<PythonCommand> {
     ? [{ executable: explicit.trim(), args: [] }]
     : [{ executable: "python3", args: [] }, { executable: "python", args: [] }, ...(process.platform === "win32" ? [{ executable: "py", args: ["-3"] }] : [])];
   for (const candidate of candidates) if (await pythonWorks(candidate)) return candidate;
-  throw new Error("服务商切换需要当前扩展宿主安装 Python 3.8+（含 sqlite3）。请安装 Python，或设置 agentStatus.codexProvider.pythonPath。");
+  throw new Error("管理服务商需要当前扩展宿主安装 Python 3.8+（含 sqlite3）。请安装 Python，或设置 agentStatus.codexProvider.pythonPath。");
 }
 
 export async function runProviderHelper(
@@ -77,7 +78,7 @@ export async function runProviderHelper(
       if (finished) return;
       finished = true;
       if (code === 0 && result) resolve(result);
-      else reject(new Error(failure || "服务商切换未完成。请查看 Codex 数据目录中的 agent-center/provider-backups，并重试。"));
+      else reject(new Error(failure || "服务商操作未完成。请查看 Codex 数据目录中的 agent-center 备份，并重试。"));
     });
     child.stdin.end(JSON.stringify(request));
   });
@@ -95,4 +96,28 @@ export async function switchCodexProvider(options: {
     expectedConfig: Buffer.from(current).toString("base64"),
     nextConfig: Buffer.from(next).toString("base64"),
   }, options.onProgress);
+}
+
+export async function editCodexProvider(options: {
+  home: string; id: string; original: string; edit: ProviderEdit; scriptPath: string; pythonPath?: string;
+  onProgress?: (message: string) => void;
+}): Promise<ProviderSwitchResult & { switchToOfficial: boolean }> {
+  const { next, provider, switchToOfficial } = buildProviderEdit(options.original, options.id, options.edit);
+  if (options.edit.type === "delete") {
+    const files = await fs.readdir(options.home, { withFileTypes: true }).catch(() => {
+      throw new Error("无法读取 Codex 目录以检查 profile 引用。");
+    });
+    for (const { name } of files.filter(file => file.isFile() && /^[\w-]+\.config\.toml$/.test(file.name))) {
+      const referenced = await fs.readFile(path.join(options.home, name), "utf8")
+        .then(text => parseCodexConfig(text).model_provider === options.id).catch(() => false);
+      if (referenced) throw new Error(`该服务商仍被 ${name} 引用。请先修改该 profile 的服务商，再删除此配置。`);
+    }
+  }
+  const python = await findPython(options.pythonPath);
+  const result = await runProviderHelper(python, options.scriptPath, {
+    home: options.home, provider, configOnly: !switchToOfficial,
+    expectedConfig: Buffer.from(options.original).toString("base64"),
+    nextConfig: Buffer.from(next).toString("base64"),
+  }, options.onProgress);
+  return { ...result, switchToOfficial };
 }

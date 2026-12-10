@@ -2,7 +2,7 @@
   "name": "codex-claude-agent-status",
   "displayName": "Agent Center",
   "description": "Codex, Claude and Gemini quotas, Codex provider switching, GPU/CPU and network monitoring, Google connectivity, Clash controls, file-link recovery and file watcher diagnostics.",
-  "version": "0.1.55",
+  "version": "0.1.56",
   "publisher": "pengsen",
   "license": "MIT",
   "icon": "resources/images/agent-center.png",
@@ -416,7 +416,7 @@
         "agentStatus.codexProvider.enabled": {
           "type": "boolean",
           "default": true,
-          "description": "在状态栏提供 Codex 服务商切换入口；官方 ChatGPT 登录与自己输入的 API 服务商 ID 共用全部已索引本地历史。切换前备份，切换后重新加载窗口。"
+          "description": "在状态栏切换 Codex 服务商、修改自定义 API Key 或删除自定义服务商。切换时共用全部已索引的本地历史。"
         },
         "agentStatus.codexProvider.pythonPath": {
           "type": "string",
@@ -437,7 +437,8 @@
     "@iarna/toml": "2.2.5",
     "axios": "^1.7.9",
     "js-yaml": "^4.3.1",
-    "ssh2": "1.17.0"
+    "ssh2": "1.17.0",
+    "toml-eslint-parser": "0.10.1"
   },
   "devDependencies": {
     "@types/node": "20.19.43",

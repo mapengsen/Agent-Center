@@ -7,11 +7,49 @@ import { execFileSync, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import * as vm from "node:vm";
 import { buildProviderConfig, getApiProvider, listApiProviders, parseCodexConfig, validateProviderId } from "../codexProviderConfig";
-import { findPython, runProviderHelper, resolveCodexHome, switchCodexProvider, type PythonCommand } from "../codexProviderService";
+import { buildProviderEdit, type ProviderEdit } from "../codexProviderEdit";
+import { editCodexProvider, findPython, runProviderHelper, resolveCodexHome, switchCodexProvider, type PythonCommand } from "../codexProviderService";
 
 const script = path.resolve(__dirname, "../../resources/codex_provider_history.py");
 const api = '[model_providers.beeapi]\nname = "My API"\nbase_url = "https://example.com/v1"\nexperimental_bearer_token = "secret-never-log"\n';
 const official = 'model_provider = "openai"\nforced_login_method = "chatgpt"\n';
+
+test("changing the API key replaces only the value, preserving comments and CRLF", () => {
+  const text = (official + api.replace('"secret-never-log"', '"secret-never-log" # key comment') + '\n[features]\nexample = true\n').replace(/\n/g, "\r\n");
+  const result = buildProviderEdit(text, "beeapi", { type: "key", apiKey: '  new-"key  ' });
+  assert.equal(result.next, text.replace('"secret-never-log"', JSON.stringify('new-"key')));
+  assert.equal(result.switchToOfficial, false);
+  assert.throws(() => buildProviderEdit(text, "beeapi", { type: "key", apiKey: "bad\nkey" }), /控制字符/);
+});
+
+test("key edits support environment-backed bearer keys, inline providers and standard API-key headers", () => {
+  const inline = 'model_providers = { "bee.api" = { env_key = "KEY_FROM_ENV", env_key_instructions = "set it", base_url = "https://proxy.example" }, other = { name = "keep" } }\n';
+  const result = parseCodexConfig(buildProviderEdit(inline, "bee.api", { type: "key", apiKey: "replacement" }).next);
+  const config = getApiProvider(result, "bee.api")!;
+  assert.equal(config.experimental_bearer_token, "replacement");
+  assert.equal(config.env_key, undefined);
+  assert.equal(config.env_key_instructions, undefined);
+  assert.equal(getApiProvider(result, "other")?.name, "keep");
+
+  const header = '[model_providers.beeapi.http_headers]\n"X-API-Key" = "before" # preserve\nother = "untouched"\n';
+  assert.equal(buildProviderEdit(header, "beeapi", { type: "key", apiKey: "after" }).next, header.replace('"before"', '"after"'));
+  const managed = '[model_providers.beeapi.auth]\ncommand = "private-helper"\n';
+  assert.throws(() => buildProviderEdit(managed, "beeapi", { type: "key", apiKey: "secret" }), (error: Error) =>
+    /外部认证/.test(error.message) && !/secret|private-helper/.test(error.message));
+});
+
+test("deleting a provider removes only its tables and dotted or inline fields", () => {
+  const advanced = '[model_providers."bee.api"]\nname = "delete"\n[unrelated]\n"hello" = "keep"\n[model_providers."bee.api".http_headers]\ntest = "delete"\n[model_providers.other]\nname = "keep"\n';
+  const result = buildProviderEdit(advanced, "bee.api", { type: "delete" });
+  assert.equal(result.next, '[unrelated]\n"hello" = "keep"\n[model_providers.other]\nname = "keep"\n');
+  assert.equal(result.switchToOfficial, false);
+  const inline = 'model_providers = { beeapi.name="remove", beeapi.base_url="https://proxy.example", other = { name="keep" } }\n';
+  const parsed = parseCodexConfig(buildProviderEdit(inline, "beeapi", { type: "delete" }).next);
+  assert.equal(getApiProvider(parsed, "beeapi"), undefined);
+  assert.equal(getApiProvider(parsed, "other")?.name, "keep");
+  assert.throws(() => buildProviderEdit(api, "openai", { type: "delete" }), /内置/);
+  assert.throws(() => buildProviderEdit(api + '[profiles.example]\nmodel_provider = "beeapi"\n', "beeapi", { type: "delete" }), /profile/);
+});
 
 test("official selects ChatGPT authentication and preserves existing providers, comments and model", () => {
   const text = '# personal settings\nmodel_provider = "beeapi" # previous\nmodel = "my-model"\nforced_login_method = "api"\nopenai_base_url = "https://proxy.example/v1"\nchatgpt_base_url = "https://proxy.example/login"\n\n' + api;
@@ -117,6 +155,45 @@ async function fixture(t: { after: (fn: () => Promise<void>) => void }): Promise
 function request(home: string, current: string, next: string, provider = "beeapi"): Record<string, unknown> {
   return { home, provider, expectedConfig: Buffer.from(current).toString("base64"), nextConfig: Buffer.from(next).toString("base64") };
 }
+
+test("config-only provider edits back up the config and leave history untouched even with an incompatible index", async (t) => {
+  const home = await fixture(t);
+  const config = path.join(home, "config.toml");
+  const database = path.join(home, "state_5.sqlite");
+  await fs.writeFile(database, "incompatible history stays untouched");
+  const original = await fs.readFile(config, "utf8");
+  const common = { home, id: "beeapi", scriptPath: script, original };
+  const rotated = await editCodexProvider({ ...common, edit: { type: "key", apiKey: "new-key" } });
+  assert.equal(rotated.databaseCount, 0);
+  assert.equal(rotated.switchToOfficial, false);
+  assert.equal(await fs.readFile(path.join(rotated.backupDirectory, "config.toml"), "utf8"), original);
+  await assert.rejects(editCodexProvider({ ...common, edit: { type: "delete" } }), /刚刚发生变化/);
+  const current = await fs.readFile(config, "utf8");
+  assert.equal(getApiProvider(parseCodexConfig(current), "beeapi")?.experimental_bearer_token, "new-key");
+  const profile = path.join(home, "bench.config.toml");
+  await fs.writeFile(profile, 'model_provider = "beeapi"\n');
+  await assert.rejects(editCodexProvider({ ...common, original: current, edit: { type: "delete" } }), /bench\.config\.toml/);
+  await fs.writeFile(profile, 'model_provider = "openai"\n');
+  const deleted = await editCodexProvider({ ...common, original: current, edit: { type: "delete" } });
+  assert.equal(deleted.databaseCount, 0);
+  assert.equal(await fs.readFile(config, "utf8"), official);
+  assert.equal(await fs.readFile(database, "utf8"), "incompatible history stays untouched");
+});
+
+test("deleting the active provider switches to OpenAI and migrates the chat index in the same transaction", async (t) => {
+  const home = await fixture(t);
+  const original = 'model_provider = "beeapi"\n' + api;
+  const config = path.join(home, "config.toml");
+  await fs.writeFile(config, original);
+  await runPython(createDatabase, { home });
+  const deleted = await editCodexProvider({ home, id: "beeapi", original, scriptPath: script, edit: { type: "delete" } });
+  assert.equal(deleted.switchToOfficial, true);
+  assert.equal(deleted.threadCount, 3);
+  assert.equal(await fs.readFile(config, "utf8"), official);
+  assert.equal(await fs.readFile(path.join(deleted.backupDirectory, "config.toml"), "utf8"), original);
+  const state = await runPython(readDatabase, { home }) as { threads: unknown[][] };
+  assert.ok(state.threads.every(row => row[1] === "openai"));
+});
 
 test("switches every provider's history both ways, preserving bodies, auth, archives, ordering and offsets", async (t) => {
   const home = await fixture(t);
@@ -249,9 +326,11 @@ async function uiHarness(t: { after: (fn: () => void) => void }) {
   const inputs: Array<string | undefined> = [];
   const inputOptions: Array<{ prompt: string; password?: boolean }> = [];
   const switches: Array<{ provider: string; newProvider?: { apiKey: string } }> = [];
+  const edits: Array<{ id: string; edit: ProviderEdit }> = [];
   const commands: string[] = [];
   const settings: Record<string, unknown> = {};
   let noticeAction = "稍后";
+  let confirmation: string | undefined;
   const notices: string[] = [];
   const fakeVscode = {
     StatusBarAlignment: { Right: 2 }, ProgressLocation: { Notification: 15 }, env: { remoteName: "ssh-remote" },
@@ -262,7 +341,7 @@ async function uiHarness(t: { after: (fn: () => void) => void }) {
       createStatusBarItem: () => bar,
       showQuickPick: async (items: typeof shownPicks[number]) => { shownPicks.push(items); return picks.shift(); },
       showInputBox: async (options: { prompt: string; password?: boolean }) => { inputOptions.push(options); return inputs.shift(); },
-      showWarningMessage: async (text: string) => { notices.push(text); },
+      showWarningMessage: async (text: string) => { notices.push(text); return confirmation; },
       showInformationMessage: async (text: string) => { notices.push(text); return noticeAction; },
       showErrorMessage: async (text: string) => { notices.push(text); },
       withProgress: async (_options: unknown, task: (progress: { report: () => void }) => Promise<unknown>) => task({ report: () => {} }),
@@ -276,6 +355,13 @@ async function uiHarness(t: { after: (fn: () => void) => void }) {
     module, exports: module.exports,
     require: (name: string) => name === "vscode" ? fakeVscode : name === "node:fs" ? { watchFile: () => {}, unwatchFile: () => {} } : name === "./codexProviderService" ? {
       resolveCodexHome: () => "/remote/.codex", readCodexConfig: async () => config,
+      editCodexProvider: async (options: { id: string; edit: ProviderEdit }) => {
+        edits.push(options);
+        const result = buildProviderEdit(config, options.id, options.edit);
+        config = result.next;
+        return { ok: true, provider: result.provider, threadCount: 0, changedCount: 0, databaseCount: 0,
+          backupDirectory: "/remote/backup", switchToOfficial: result.switchToOfficial };
+      },
       switchCodexProvider: async (options: { provider: string; newProvider?: { apiKey: string } }) => {
         switches.push(options);
         config = `model_provider = "${options.provider}"\n` + api;
@@ -285,8 +371,9 @@ async function uiHarness(t: { after: (fn: () => void) => void }) {
   }, { filename: entry });
   const switcher = new module.exports.CodexProviderSwitcher({ asAbsolutePath: (value: string) => "/extension/" + value } as import("vscode").ExtensionContext);
   t.after(() => switcher.dispose());
-  return { switcher, bar, picks, shownPicks, inputs, inputOptions, switches, commands, settings, notices, fakeVscode,
-    shown: () => shown, setNoticeAction: (value: string) => { noticeAction = value; }, setConfig: (value: string) => { config = value; } };
+  return { switcher, bar, picks, shownPicks, inputs, inputOptions, switches, edits, commands, settings, notices, fakeVscode,
+    shown: () => shown, setNoticeAction: (value: string) => { noticeAction = value; }, setConfig: (value: string) => { config = value; },
+    confirm: (value: string) => { confirmation = value; } };
 }
 
 test("provider entry remains accessible without quota credentials, with manual refresh and reload", async (t) => {
@@ -330,6 +417,29 @@ test("configured API selection and switching back require no text input", async 
   assert.match(h.shownPicks[1].find((item) => item.providerId === "beeapi")?.description ?? "", /当前服务商/);
   assert.equal(h.switches[1].provider, "openai");
   assert.equal(h.inputOptions.length, 0);
+});
+
+test("the switch menu offers masked key edits and requires confirmation before deleting the active provider", async (t) => {
+  const h = await uiHarness(t);
+  h.setConfig('model_provider = "beeapi"\n' + api);
+  h.setNoticeAction("重新加载窗口");
+  h.picks.push({ value: "editKey" }, { value: "configured", providerId: "beeapi" });
+  h.inputs.push("new-private-key");
+  await h.switcher.choose();
+  assert.ok(h.shownPicks[0].some(item => item.value === "editKey"));
+  assert.ok(h.shownPicks[0].some(item => item.value === "delete"));
+  assert.equal(h.inputOptions[0].password, true);
+  assert.equal(h.edits[0].edit.type, "key");
+  assert.doesNotMatch(JSON.stringify(h.notices), /new-private-key/);
+  assert.deepEqual(h.commands, ["workbench.action.reloadWindow"]);
+  h.picks.push({ value: "delete" }, { value: "configured", providerId: "beeapi" });
+  await h.switcher.choose();
+  assert.equal(h.edits.length, 1);
+  h.confirm("删除并切换");
+  h.picks.push({ value: "delete" }, { value: "configured", providerId: "beeapi" });
+  await h.switcher.choose();
+  assert.equal(h.edits[1].edit.type, "delete");
+  assert.match(h.bar.text, /OpenAI 官方/);
 });
 
 test("provider menu rereads external config changes and still offers manual input with no APIs", async (t) => {

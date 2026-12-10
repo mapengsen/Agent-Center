@@ -1,5 +1,12 @@
 # Changelog / 更新日志
 
+## 0.1.56 - 2026-12-10
+
+### Added / 新增
+
+- Edit API keys and delete custom Codex providers from the switch menu. Deleting the active provider switches to OpenAI and migrates the local chat index.
+- 在 Codex 服务商切换列表中修改 API Key 或删除自定义服务商。删除当前服务商时切换到 OpenAI 官方，并迁移本地聊天索引。
+
 ## 0.1.55 - 2026-12-10
 
 ### Added / 新增

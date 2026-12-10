@@ -1,8 +1,9 @@
 import * as vscode from "vscode";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { getApiProvider, isApiUrl, listApiProviders, parseCodexConfig, validateProviderId, type NewApiProvider } from "./codexProviderConfig";
-import { readCodexConfig, resolveCodexHome, switchCodexProvider, type ProviderSwitchResult } from "./codexProviderService";
+import { getApiProvider, isApiUrl, listApiProviders, parseCodexConfig, validateProviderId, type CodexConfig, type NewApiProvider } from "./codexProviderConfig";
+import { validateApiKey, type ProviderEdit } from "./codexProviderEdit";
+import { editCodexProvider, readCodexConfig, resolveCodexHome, switchCodexProvider, type ProviderSwitchResult } from "./codexProviderService";
 
 export class CodexProviderSwitcher implements vscode.Disposable {
   private readonly statusBar = vscode.window.createStatusBarItem("agentStatus.codexProvider", vscode.StatusBarAlignment.Right, 89);
@@ -57,11 +58,13 @@ export class CodexProviderSwitcher implements vscode.Disposable {
     }
     this.busy = true;
     try {
-      const config = parseCodexConfig(await readCodexConfig(this.home));
+      const original = await readCodexConfig(this.home);
+      const config = parseCodexConfig(original);
       const current = typeof config.model_provider === "string" ? config.model_provider : "openai";
+      const providers = listApiProviders(config);
       const items: Array<vscode.QuickPickItem & { value: string; providerId?: string }> = [
         { label: "OpenAI 官方（ChatGPT 登录）", description: current === "openai" ? "当前服务商" : "使用已有 ChatGPT 登录", value: "official" },
-        ...listApiProviders(config).map(({ id, name }) => ({
+        ...providers.map(({ id, name }) => ({
           label: id,
           description: [id === current ? "当前服务商" : "", name !== id ? name : ""].filter(Boolean).join(" · "),
           detail: "直接使用已配置的 API，共用全部历史，无需再次输入地址或密钥。",
@@ -69,11 +72,19 @@ export class CodexProviderSwitcher implements vscode.Disposable {
         })),
         { label: "输入其他 API ID…", description: "例如 beeapi；未配置时可新增", value: "api" },
       ];
+      if (providers.length) items.push(
+        { label: "$(edit) 修改 API Key…", value: "editKey" },
+        { label: "$(trash) 删除自定义服务商…", value: "delete" },
+      );
       const selection = await vscode.window.showQuickPick(items, {
         title: "切换 Codex 服务商 · 全部历史共用", matchOnDescription: true,
         placeHolder: "直接选择已配置的服务商；切换后重新加载窗口生效，请先停止 Codex 回复。",
       });
       if (!selection) return;
+      if (selection.value === "editKey" || selection.value === "delete") {
+        await this.manageProvider(original, config, current, selection.value === "delete" ? "delete" : "key");
+        return;
+      }
       let provider = selection.value === "configured" ? selection.providerId! : "openai";
       let newProvider: NewApiProvider | undefined;
       if (selection.value === "api") {
@@ -123,12 +134,56 @@ export class CodexProviderSwitcher implements vscode.Disposable {
       if (action === "重新加载窗口") await vscode.commands.executeCommand("workbench.action.reloadWindow");
     } catch (error) {
       // All service errors are sanitized; never log config, API keys or helper stdin.
-      this.lastError = error instanceof Error ? error.message : "服务商切换失败。";
+      this.lastError = error instanceof Error ? error.message : "服务商操作失败。";
       const action = await vscode.window.showErrorMessage(this.lastError, "打开 Codex 配置");
       if (action === "打开 Codex 配置") await vscode.commands.executeCommand("vscode.open", vscode.Uri.file(this.configPath));
     } finally {
       this.busy = false;
     }
+  }
+
+  private async manageProvider(original: string, config: CodexConfig, current: string, type: ProviderEdit["type"]): Promise<void> {
+    const title = type === "key" ? "修改 API Key" : "删除自定义服务商";
+    const selected = await vscode.window.showQuickPick(listApiProviders(config).map(({ id, name }) => ({
+      label: id, providerId: id, description: [id === current ? "当前服务商" : "", name !== id ? name : ""].filter(Boolean).join(" · "),
+    })), { title, placeHolder: "选择自定义服务商", matchOnDescription: true });
+    if (!selected) return;
+    const id = selected.providerId;
+    let edit: ProviderEdit;
+    if (type === "key") {
+      const api = getApiProvider(config, id);
+      const apiKey = await vscode.window.showInputBox({
+        title: `修改 ${id} 的 API Key`,
+        prompt: api?.env_key ? "新 Key 将改为直接保存在 Codex config.toml 中。" : "新 Key 将保存在当前环境的 Codex config.toml。",
+        password: true, ignoreFocusOut: true, validateInput: validateApiKey,
+      });
+      if (apiKey === undefined) return;
+      edit = { type, apiKey };
+    } else {
+      const confirm = id === current ? "删除并切换" : "删除";
+      const action = await vscode.window.showWarningMessage(`删除自定义服务商 ${id}？`, {
+        modal: true,
+        detail: id === current ? "确认后切换到 OpenAI 官方，历史聊天会同步到官方服务商的本地索引。" : "删除前会备份当前 Codex 配置。",
+      }, confirm);
+      if (action !== confirm) return;
+      edit = { type };
+    }
+    if (this.disposed || !vscode.workspace.isTrusted) return;
+    const result = await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title, cancellable: false },
+      progress => editCodexProvider({
+        home: this.home, id, original, edit, scriptPath: this.context.asAbsolutePath("resources/codex_provider_history.py"),
+        pythonPath: vscode.workspace.getConfiguration("agentStatus.codexProvider").get<string>("pythonPath", ""),
+        onProgress: message => progress.report({ message }),
+      }));
+    if (this.disposed) return;
+    if (result.switchToOfficial) this.lastResult = result;
+    await this.refresh();
+    const message = type === "key" ? `已更新 ${id} 的 API Key。` : `已删除 ${id}。`;
+    if (result.switchToOfficial || (type === "key" && id === current)) {
+      const action = await vscode.window.showInformationMessage(message +
+        (result.switchToOfficial ? "已切换到 OpenAI 官方。" : "") + "重新加载窗口后生效。", "重新加载窗口", "稍后");
+      if (action === "重新加载窗口") await vscode.commands.executeCommand("workbench.action.reloadWindow");
+    } else void vscode.window.showInformationMessage(message);
   }
 
   public getDiagnostics(): Record<string, unknown> {

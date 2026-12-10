@@ -12,7 +12,7 @@ Agent Center 将 Codex / Claude / Gemini 使用额度、Codex 服务商切换与
 
 | 功能 | 可以做什么 |
 | --- | --- |
-| Codex 服务商切换与历史共用 | 选择官方 ChatGPT 登录，或直接点选已配置的 `beeapi` 等 API，无需重复输入。保留手动输入 ID 和首次 API 配置入口；切换后全部已索引本地历史对所选服务商可见，切换前备份，失败恢复。 |
+| Codex 服务商管理与历史共用 | 选择官方 ChatGPT 登录或已配置的 `beeapi` 等 API，支持新增、修改 API Key 和删除自定义服务商。切换后全部已索引本地历史对所选服务商可见，切换前备份，失败恢复。 |
 | Codex 使用额度 | 查看剩余或已使用百分比、短窗口与长窗口、重置时间，以及账户邮箱和套餐。 |
 | Claude 使用额度 | 查看接口返回的 5 小时、7 天、Opus、Sonnet 额度窗口，以及订阅和重置时间。 |
 | Gemini 使用额度 | 从已登录的 Antigravity CLI 读取 Gemini 模型的剩余额度和重置时间。 |
@@ -101,6 +101,10 @@ h20*8：ssh -i ~/.ssh/id_rsa user@gpu3.example -p 22
 - **OpenAI 官方（ChatGPT 登录）**：选择内置 `openai` 和 ChatGPT 认证，保留已有登录文件；尚未登录时，在 Codex 中完成登录。移除用户配置中的自定义 OpenAI / ChatGPT 地址覆盖；扩展宿主存在自定义 `OPENAI_BASE_URL` 时，需要先清除该环境变量。
 - **已配置的 API（例如 beeapi）**：自动从当前环境 `config.toml` 的 `[model_providers.*]` 中读取，直接在菜单点击服务商 ID 即可，无需输入任何内容。菜单同时显示配置中的名称并标记当前服务商，重新打开时会读取最新配置；列表只展示 ID 和名称，地址与密钥直接复用。
 - **输入其他 API ID…**：保留为备用入口。例如 `model_provider = "beeapi"`，这里只填 `beeapi`，不是模型或显示名称。已有配置直接使用；如果该 ID 尚未配置，会提示填写兼容 Responses API 的 Base URL 和隐藏输入的 API Key，并保存到当前环境的 `config.toml`。密钥不写入 VS Code 设置或诊断日志。要求 ChatGPT 认证的自定义配置需要先改为 API 认证。
+- **修改 API Key…** 可选择服务商并通过隐藏输入框保存新 Key。原来通过 `env_key` 取值的服务商会改为从 `config.toml` 直接读取 Key。通过 OAuth 或外部认证命令登录的服务商，在原凭据来源更新。
+- **删除自定义服务商…** 确认后备份并移除指定配置。删除当前服务商会切换到 OpenAI 官方并迁移本地聊天索引，重新加载窗口后生效。
+
+仅修改配置时，最近五次成功操作的备份位于 `CODEX_HOME/agent-center/provider-config-backups/`。
 
 **每次明确切换后，当前 `CODEX_HOME` 中全部已索引本地聊天都会共用给所选服务商，再切换仍可使用同一套历史。** 保留聊天正文、JSONL 文件、分页偏移、标题、排序、归档状态和登录文件；归档记录仍在归档列表，工作区和会话类型筛选继续生效。重新加载后，继续聊天使用所选服务商，并受其支持的模型和功能限制。此功能作用于当前环境的本地历史。额度项仍显示已保存 ChatGPT 账户的额度，自定义 API 的余额由其服务商提供。
 

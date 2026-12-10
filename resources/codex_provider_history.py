@@ -1,4 +1,4 @@
-"""Switch Codex's provider index without rewriting conversation bytes or offsets.
+"""Update Codex provider configuration and, on a switch, the provider index.
 
 Input/output is private JSON over pipes; never print config contents or tokens.
 Only config.toml and threads.model_provider are changed. SQLite's backup API
@@ -49,7 +49,8 @@ def connect(path):
 def switch(request):
     home = Path(request["home"]).expanduser().resolve()
     provider = request["provider"]
-    if not isinstance(provider, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", provider):
+    config_only = request.get("configOnly") is True
+    if not isinstance(provider, str) or (not config_only and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", provider)):
         raise ValueError("无效的服务商 ID。")
     expected = base64.b64decode(request["expectedConfig"], validate=True)
     next_config = base64.b64decode(request["nextConfig"], validate=True)
@@ -58,7 +59,7 @@ def switch(request):
     config_existed = config.exists()
     original = config.read_bytes() if config_existed else b""
     if original != expected:
-        raise ValueError("Codex 配置刚刚发生变化，请重新选择服务商。")
+        raise ValueError("Codex 配置刚刚发生变化，请重新打开服务商列表再试。")
     mode = 0o600  # Configs can contain API keys; do not keep world-readable modes.
     state = home / "agent-center"
     state.mkdir(mode=0o700, exist_ok=True)
@@ -76,13 +77,13 @@ def switch(request):
     config_written = False
     committed = []
     try:
-        paths = sorted(set(home.glob("state_*.sqlite")) | set(home.glob("state.sqlite")))
-        if not paths and any(any((home / folder).rglob("*.jsonl")) for folder in ("sessions", "archived_sessions")):
+        paths = [] if config_only else sorted(set(home.glob("state_*.sqlite")) | set(home.glob("state.sqlite")))
+        if not config_only and not paths and any(any((home / folder).rglob("*.jsonl")) for folder in ("sessions", "archived_sessions")):
             raise ValueError("存在历史文件但未找到兼容的历史索引。请先启动或更新 Codex，生成索引后再切换。")
         for path in paths:
             connections.append((path, connect(path)))
-        emit({"progress": "正在备份配置与历史索引…"})
-        backup_root = state / "provider-backups"
+        emit({"progress": "正在备份服务商配置…" if config_only else "正在备份配置与历史索引…"})
+        backup_root = state / ("provider-config-backups" if config_only else "provider-backups")
         backup_root.mkdir(mode=0o700, exist_ok=True)
         stamp = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         backup = backup_root / (stamp + "-" + uuid.uuid4().hex[:10])
@@ -102,24 +103,25 @@ def switch(request):
             mappings.append((path, rows))
             all_ids.update(row[0] for row in rows)
             changed_ids.update(row[0] for row in rows if row[1] != provider)
-        atomic_write(backup / "provider-mapping.json", json.dumps({
-            "provider": provider, "configExisted": config_existed,
-            "databases": {path.name: rows for path, rows in mappings},
-        }, ensure_ascii=True).encode("utf-8"))
-        emit({"progress": "正在让全部历史对当前服务商可见…"})
+        if not config_only:
+            atomic_write(backup / "provider-mapping.json", json.dumps({
+                "provider": provider, "configExisted": config_existed,
+                "databases": {path.name: rows for path, rows in mappings},
+            }, ensure_ascii=True).encode("utf-8"))
+            emit({"progress": "正在让全部历史对当前服务商可见…"})
         # No rollout JSONL, paginated-history offsets, auth files, timestamps,
         # titles, archive flags or conversation contents are rewritten.
         for _, connection in connections:
             connection.execute("UPDATE threads SET model_provider = ? WHERE model_provider IS NOT ?", (provider, provider))
         if (config.read_bytes() if config.exists() else b"") != expected:
-            raise ValueError("Codex 配置刚刚发生变化，已取消切换。")
+            raise ValueError("Codex 配置刚刚发生变化，已取消写入。")
         atomic_write(config, next_config, mode)
         config_written = True
         for path, connection in connections:
             connection.commit()
             committed.append(path)
         atomic_write(backup / "complete.json", json.dumps({"provider": provider}).encode())
-        # Bound automatic backups to the latest five successful switches.
+        # Bound each backup collection to the latest five successful updates.
         successful = sorted((p for p in backup_root.iterdir() if p.is_dir() and not p.is_symlink() and (p / "complete.json").exists()),
                             key=lambda p: ((p / "complete.json").stat().st_mtime_ns, p == backup))
         for old in successful[:-5]:
@@ -158,7 +160,7 @@ def switch(request):
                     rollback_failed = True
             except Exception:
                 rollback_failed = True
-        message = str(error) if isinstance(error, ValueError) else "服务商切换失败，可能是数据库正在使用或文件无法写入。"
+        message = str(error) if isinstance(error, ValueError) else "服务商操作失败，可能是数据库正在使用或文件无法写入。"
         if rollback_failed:
             message += " 自动恢复未全部完成，请使用备份恢复后重试。"
         emit({"ok": False, "error": message, "backupDirectory": str(backup) if backup else ""})
