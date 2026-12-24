@@ -1,0 +1,365 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import * as vm from "node:vm";
+import { execFile } from "node:child_process";
+import { createRequire } from "node:module";
+import { promisify } from "node:util";
+import {
+  CLASH_INSTALL_COMMAND,
+  DEFAULT_CLASH_INSTALL_REPO_URL,
+  FALLBACK_CLASH_INSTALL_REPO_URL,
+  buildClashInstallScript,
+  inspectInstallTarget,
+  prepareClashInstallScript,
+  readInstallExitCode,
+  resolveInstallDirectory,
+  shellSingleQuote,
+  validateInstallRepoUrl,
+} from "../clashInstall";
+
+const execFileAsync = promisify(execFile);
+
+test("validates repository URLs and falls back to the ghfast mirror by default", () => {
+  assert.equal(validateInstallRepoUrl(""), DEFAULT_CLASH_INSTALL_REPO_URL);
+  assert.equal(validateInstallRepoUrl("  "), DEFAULT_CLASH_INSTALL_REPO_URL);
+  assert.equal(
+    validateInstallRepoUrl("  https://github.com/wnlen/clash-for-linux.git  "),
+    "https://github.com/wnlen/clash-for-linux.git",
+  );
+  for (const invalid of [
+    "file:///tmp/repo",
+    "ssh://git@github.com/wnlen/clash-for-linux.git",
+    "https://user:pass@github.com/wnlen/clash-for-linux.git",
+    "https://github.com/wnlen/clash for linux.git",
+    "https://example.com/" + "a".repeat(2100),
+  ]) {
+    assert.throws(() => validateInstallRepoUrl(invalid));
+  }
+});
+
+test("resolves Linux install directories, rejects unsafe paths and guards WSL Windows mounts", () => {
+  assert.equal(resolveInstallDirectory("~/clash-for-linux", "/root"), "/root/clash-for-linux");
+  assert.equal(resolveInstallDirectory("/opt/clash-for-linux/", "/home/alice"), "/opt/clash-for-linux");
+  assert.equal(resolveInstallDirectory("~/sub/../clash-for-linux", "/home/alice"), "/home/alice/clash-for-linux");
+  assert.equal(resolveInstallDirectory("/mnt/data/clash", "/root", { isWsl: true }), "/mnt/data/clash");
+  assert.equal(resolveInstallDirectory("/mnt/c/clash", "/root", { isWsl: false }), "/mnt/c/clash");
+  for (const invalid of ["", "  ", "clash-for-linux", "/", "C:\\clash", "/tmp/a\nb", "/tmp/a\0b"]) {
+    assert.throws(() => resolveInstallDirectory(invalid, "/root"));
+  }
+  assert.throws(() => resolveInstallDirectory("/mnt/c/clash-for-linux", "/home/alice", { isWsl: true }), /WSL/);
+  assert.throws(() => resolveInstallDirectory("/mnt/D", "/home/alice", { isWsl: true }), /WSL/);
+});
+
+test("inspects target directories without risking unrelated files", async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "agent-center-clash-install-target-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+
+  assert.equal(await inspectInstallTarget(path.join(root, "does-not-exist")), "fresh");
+
+  const emptyDir = path.join(root, "empty");
+  await fs.mkdir(emptyDir);
+  assert.equal(await inspectInstallTarget(emptyDir), "fresh");
+
+  const repoDir = path.join(root, "repo");
+  await fs.mkdir(repoDir);
+  await fs.writeFile(path.join(repoDir, "install.sh"), "#!/usr/bin/env bash\n");
+  assert.equal(await inspectInstallTarget(repoDir), "existing-repo");
+
+  const otherDir = path.join(root, "other");
+  await fs.mkdir(otherDir);
+  await fs.writeFile(path.join(otherDir, "notes.txt"), "keep me");
+  assert.equal(await inspectInstallTarget(otherDir), "non-empty-other");
+
+  const plainFile = path.join(root, "file");
+  await fs.writeFile(plainFile, "hello");
+  await assert.rejects(inspectInstallTarget(plainFile), /不是目录/);
+});
+
+test("builds POSIX-safe install scripts for fresh clones and existing checkouts", async (t) => {
+  assert.equal(shellSingleQuote("/tmp/it's $(id); `rm`"), "'/tmp/it'\\''s $(id); `rm`'");
+  assert.throws(() => shellSingleQuote("bad\nline"));
+
+  const fresh = buildClashInstallScript({
+    targetDirectory: "/home/alice/my 'clash' $(id)",
+    statusFile: "/tmp/agent-center/exit-code",
+    primaryRepoUrl: DEFAULT_CLASH_INSTALL_REPO_URL,
+    fallbackRepoUrl: FALLBACK_CLASH_INSTALL_REPO_URL,
+    mode: "fresh",
+  });
+  assert.match(fresh, /TARGET_DIR='\/home\/alice\/my '\\''clash'\\'' \$\(id\)'/);
+  assert.match(fresh, /PRIMARY_URL='https:\/\/ghfast\.top\/https:\/\/github\.com\/wnlen\/clash-for-linux\.git'/);
+  assert.match(fresh, /FALLBACK_URL='https:\/\/github\.com\/wnlen\/clash-for-linux\.git'/);
+  assert.match(fresh, /git clone --branch "\$BRANCH" --depth 1 "\$PRIMARY_URL" "\$TARGET_DIR"/);
+  assert.match(fresh, /bash install\.sh/);
+  assert.match(fresh, /MODE='fresh'/);
+
+  const existing = buildClashInstallScript({
+    targetDirectory: "/root/clash-for-linux",
+    statusFile: "/tmp/agent-center/exit-code",
+    primaryRepoUrl: DEFAULT_CLASH_INSTALL_REPO_URL,
+    mode: "existing-repo",
+  });
+  assert.match(existing, /MODE='existing-repo'/);
+
+  const tempBase = await fs.mkdtemp(path.join(os.tmpdir(), "agent-center-clash-prep-"));
+  t.after(() => fs.rm(tempBase, { recursive: true, force: true }));
+  const prepared = await prepareClashInstallScript({
+    targetDirectory: "/root/clash-for-linux",
+    primaryRepoUrl: DEFAULT_CLASH_INSTALL_REPO_URL,
+    fallbackRepoUrl: FALLBACK_CLASH_INSTALL_REPO_URL,
+    mode: "fresh",
+  }, tempBase);
+  assert.equal(await readInstallExitCode(prepared.statusFile), undefined);
+  await fs.writeFile(prepared.statusFile, "0\n");
+  assert.equal(await readInstallExitCode(prepared.statusFile), 0);
+  await fs.writeFile(prepared.statusFile, "130\n");
+  assert.equal(await readInstallExitCode(prepared.statusFile), 130);
+});
+
+test("generated install script executes bash install.sh and records exit codes on Linux", { skip: process.platform === "win32" }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "agent-center-clash-sh-"));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const repoDir = path.join(root, "clash-for-linux");
+  await fs.mkdir(repoDir);
+  await fs.writeFile(path.join(repoDir, "install.sh"), '#!/usr/bin/env bash\necho ok > "$PWD/installed.marker"\nexit 0\n');
+  const prepared = await prepareClashInstallScript({
+    targetDirectory: repoDir,
+    primaryRepoUrl: DEFAULT_CLASH_INSTALL_REPO_URL,
+    mode: "existing-repo",
+  }, root);
+  await execFileAsync("/bin/bash", [prepared.scriptPath]);
+  assert.equal(await readInstallExitCode(prepared.statusFile), 0);
+  assert.equal((await fs.readFile(path.join(repoDir, "installed.marker"), "utf8")).trim(), "ok");
+
+  await fs.writeFile(path.join(repoDir, "install.sh"), "#!/usr/bin/env bash\nexit 7\n");
+  const failing = await prepareClashInstallScript({
+    targetDirectory: repoDir,
+    primaryRepoUrl: DEFAULT_CLASH_INSTALL_REPO_URL,
+    mode: "existing-repo",
+  }, root);
+  await assert.rejects(execFileAsync("/bin/bash", [failing.scriptPath]));
+  assert.equal(await readInstallExitCode(failing.statusFile), 7);
+});
+
+async function installMonitorHarness(t: TestContext, platform: NodeJS.Platform) {
+  const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), "agent-center-install-monitor-"));
+  t.after(() => fs.rm(tempRoot, { recursive: true, force: true }));
+  let shown = false;
+  const bar = {
+    text: "", command: "", tooltip: undefined as unknown, color: undefined,
+    show: () => { shown = true; }, hide: () => { shown = false; }, dispose: () => {},
+  };
+  const config: Record<string, unknown> = {};
+  const inputs: Array<string | undefined> = [];
+  const picks: Array<{ label: string; value: string } | undefined> = [];
+  const notices: string[] = [];
+  const warnings: string[] = [];
+  const errors: string[] = [];
+  const terminals: Array<{ name: string; shellPath?: string; shownCount: number; sent: string[]; show: () => void; sendText: (text: string) => void }> = [];
+  const closeListeners = new Set<(terminal: unknown) => void>();
+  let hostRefreshes = 0;
+  let clashInstalled = false;
+  let inspectedState: "fresh" | "existing-repo" | "non-empty-other" = "fresh";
+  let lastPrepared: { tempDirectory: string; scriptPath: string; statusFile: string; launchCommand: string; mode: string; primaryRepoUrl: string; fallbackRepoUrl?: string } | undefined;
+
+  const fakeVscode = {
+    StatusBarAlignment: { Right: 2 },
+    env: { remoteName: platform === "linux" ? "ssh-remote" : undefined },
+    ThemeColor: class { constructor(public id: string) {} },
+    ProgressLocation: { Notification: 15 },
+    MarkdownString: class { isTrusted: unknown; constructor(public value: string) {} },
+    workspace: {
+      isTrusted: true,
+      getConfiguration: () => ({ get: (key: string, fallback: unknown) => config[key] ?? fallback }),
+    },
+    window: {
+      createStatusBarItem: () => bar,
+      showInputBox: async (options: { validateInput?: (value: string) => string | undefined }) => {
+        const value = inputs.shift();
+        if (value !== undefined && options.validateInput) {
+          const invalid = options.validateInput(value);
+          if (invalid) throw new Error("unexpected validation failure: " + invalid);
+        }
+        return value;
+      },
+      showQuickPick: async () => picks.shift(),
+      showInformationMessage: async (text: string) => { notices.push(text); },
+      showWarningMessage: async (text: string) => { warnings.push(text); },
+      showErrorMessage: async (text: string) => { errors.push(text); },
+      createTerminal: (options: { name: string; shellPath?: string }) => {
+        const term = {
+          name: options.name,
+          shellPath: options.shellPath,
+          shownCount: 0,
+          sent: [] as string[],
+          show: () => { term.shownCount++; },
+          sendText: (text: string) => { term.sent.push(text); },
+        };
+        terminals.push(term);
+        return term;
+      },
+      onDidCloseTerminal: (listener: (terminal: unknown) => void) => {
+        closeListeners.add(listener);
+        return { dispose: () => { closeListeners.delete(listener); } };
+      },
+    },
+  };
+
+  const entry = require.resolve("../clashStatus");
+  const realRequire = createRequire(entry);
+  const realInstall = realRequire("./clashInstall") as typeof import("../clashInstall");
+  const module = { exports: {} as typeof import("../clashStatus") };
+  const fakeApi = {
+    ...realRequire("./clashApi"),
+    ClashApiClient: class {
+      async getState() {
+        if (!clashInstalled) throw new Error("ECONNREFUSED");
+        return { mode: "rule", proxies: { PROXY: { type: "Selector", now: "node-a", all: ["node-a"] }, "node-a": { type: "VLESS" } } };
+      }
+      async testDelay() { return { ok: true, ms: 88 }; }
+    },
+  };
+  vm.runInNewContext(await fs.readFile(entry, "utf8"), {
+    module,
+    exports: module.exports,
+    require: (name: string) => {
+      if (name === "vscode") return fakeVscode;
+      if (name === "node:os") return { ...os, platform: () => platform, homedir: () => "/root" };
+      if (name === "./clashApi") return fakeApi;
+      if (name === "./clashConfig") {
+        return {
+          ...realRequire("./clashConfig"),
+          loadClashConnection: async () => ({
+            controller: "http://127.0.0.1:9090",
+            configPath: clashInstalled ? "/root/clash-for-linux/runtime/config.yaml" : "",
+            preferredGroups: [],
+          }),
+        };
+      }
+      if (name === "./clashSubscriptions") {
+        return {
+          ...realRequire("./clashSubscriptions"),
+          discoverClashSubscriptions: async () => {
+            if (!clashInstalled) throw new Error("missing");
+            return { list: async () => ({ active: "default", sources: [{ name: "default", displayName: "default", enabled: true, type: "clash" }] }) };
+          },
+        };
+      }
+      if (name === "./clashInstall") {
+        return {
+          ...realInstall,
+          isWslEnvironment: async () => false,
+          inspectInstallTarget: async () => inspectedState,
+          resolveBashExecutable: async () => "/bin/bash",
+          prepareClashInstallScript: async (options: Parameters<typeof prepareClashInstallScript>[0]) => {
+            const prepared = await prepareClashInstallScript(options, tempRoot);
+            lastPrepared = { ...prepared, mode: options.mode, primaryRepoUrl: options.primaryRepoUrl, fallbackRepoUrl: options.fallbackRepoUrl };
+            return prepared;
+          },
+        };
+      }
+      return realRequire(name);
+    },
+    setTimeout: (fn: () => void, ms?: number) => setTimeout(fn, Math.min(ms ?? 0, 20)),
+    clearTimeout,
+    AbortController,
+  }, { filename: entry });
+
+  const monitor = new module.exports.ClashStatusMonitor(async () => { hostRefreshes++; });
+  t.after(() => monitor.dispose());
+  return {
+    monitor, bar, config, inputs, picks, notices, warnings, errors, terminals, fakeVscode,
+    shown: () => shown,
+    hostRefreshes: () => hostRefreshes,
+    setInstalled: (value: boolean) => { clashInstalled = value; },
+    setInspectedState: (value: "fresh" | "existing-repo" | "non-empty-other") => { inspectedState = value; },
+    lastPrepared: () => lastPrepared,
+    closeTerminal: (term: unknown) => { closeListeners.forEach((listener) => listener(term)); },
+  };
+}
+
+test("missing Clash hides quietly on Windows and blocks installation with a Linux/WSL notice", async (t) => {
+  const h = await installMonitorHarness(t, "win32");
+  await h.monitor.refresh("automatic");
+  assert.equal(h.shown(), false);
+  await h.monitor.installClash();
+  assert.equal(h.terminals.length, 0);
+  assert.ok(h.errors.some((text) => text.includes("Linux / WSL")));
+});
+
+test("missing Clash on Linux renders a clickable install entry, completes and refreshes status", async (t) => {
+  const h = await installMonitorHarness(t, "linux");
+  await h.monitor.refresh("automatic");
+  assert.equal(h.shown(), true);
+  assert.equal(h.bar.text, "$(globe) Clash 未安装");
+  const hover = h.bar.tooltip as { value: string; isTrusted: { enabledCommands: string[] } };
+  assert.ok(hover.value.includes("command:" + CLASH_INSTALL_COMMAND));
+  assert.ok(hover.isTrusted.enabledCommands.includes(CLASH_INSTALL_COMMAND));
+
+  h.inputs.push("~/clash-for-linux");
+  await h.monitor.installClash();
+  assert.equal(h.terminals.length, 1);
+  assert.equal(h.terminals[0].name, "安装 Clash for Linux");
+  assert.equal(h.terminals[0].sent.length, 1);
+  const prepared = h.lastPrepared()!;
+  assert.equal(prepared.mode, "fresh");
+  assert.equal(prepared.primaryRepoUrl, DEFAULT_CLASH_INSTALL_REPO_URL);
+  assert.equal(prepared.fallbackRepoUrl, FALLBACK_CLASH_INSTALL_REPO_URL);
+  assert.equal(h.monitor.getDiagnostics().installing, true);
+
+  // Clicking again focuses the active terminal instead of starting a duplicate install.
+  await h.monitor.installClash();
+  assert.equal(h.terminals.length, 1);
+  assert.equal(h.terminals[0].shownCount, 2);
+
+  // Simulate successful bash install.sh completion.
+  h.setInstalled(true);
+  await fs.writeFile(prepared.statusFile, "0\n");
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(h.monitor.getDiagnostics().installing, false);
+  assert.equal(h.bar.text, "$(globe) √ Google（88 ms）");
+  assert.equal(h.hostRefreshes(), 1);
+  assert.ok(h.notices.some((text) => text.includes("安装完成")));
+  await assert.rejects(fs.stat(prepared.tempDirectory), { code: "ENOENT" });
+});
+
+test("handles non-empty unrelated directories, existing repos, failed exit codes, terminal close and untrusted workspaces", async (t) => {
+  const h = await installMonitorHarness(t, "linux");
+
+  h.fakeVscode.workspace.isTrusted = false;
+  await h.monitor.installClash();
+  assert.equal(h.terminals.length, 0);
+  h.fakeVscode.workspace.isTrusted = true;
+
+  h.setInspectedState("non-empty-other");
+  h.inputs.push("/opt/existing-data");
+  await h.monitor.installClash();
+  assert.equal(h.terminals.length, 0);
+  assert.ok(h.errors.some((text) => text.includes("已存在且非空")));
+
+  h.setInspectedState("existing-repo");
+  h.inputs.push("/opt/clash-for-linux");
+  h.picks.push({ label: "run", value: "run" });
+  await h.monitor.installClash();
+  assert.equal(h.terminals.length, 1);
+  assert.equal(h.lastPrepared()!.mode, "existing-repo");
+  const failedPrepared = h.lastPrepared()!;
+  await fs.writeFile(failedPrepared.statusFile, "1\n");
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.ok(h.warnings.some((text) => text.includes("退出码 1")));
+  assert.equal(h.monitor.getDiagnostics().installing, false);
+  await assert.rejects(fs.stat(failedPrepared.tempDirectory), { code: "ENOENT" });
+
+  h.setInspectedState("fresh");
+  h.inputs.push("~/clash-for-linux");
+  await h.monitor.installClash();
+  assert.equal(h.terminals.length, 2);
+  const closedPrepared = h.lastPrepared()!;
+  h.closeTerminal(h.terminals[1]);
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.equal(h.monitor.getDiagnostics().installing, false);
+  await assert.rejects(fs.stat(closedPrepared.tempDirectory), { code: "ENOENT" });
+});

@@ -119,6 +119,21 @@ test("refresh sees a restarted core's new config instead of persisting the old d
   assert.equal(connection.controller, "http://127.0.0.1:9002");
 });
 
+test("discovers modern clashctl-bin wrappers and CLASH_FOR_LINUX_PROJECT_DIR shell profiles", async (t) => {
+  const h = await fixture(t);
+  const root = path.join(h.home, "opt-clash");
+  const expected = path.join(root, "runtime", "config.yaml");
+  const binDir = path.join(h.home, "local-bin");
+  await fs.mkdir(binDir);
+  await fs.writeFile(path.join(binDir, "clashctl-bin"), `#!/usr/bin/env bash\nexec bash "${root.replace(/\\/g, "/")}/scripts/core/clashctl.sh" "$@"\n`);
+  assert.deepEqual(await discoverClashConfigCandidates(h.home, { ...h.options, commandDirectories: [binDir] }), [expected]);
+
+  const profile = path.join(h.home, "profile.sh");
+  await fs.writeFile(profile, `export CLASH_FOR_LINUX_PROJECT_DIR="${root.replace(/\\/g, "/")}"\n`);
+  const candidates = await discoverClashConfigCandidates(h.home, { ...h.options, shellFiles: [profile] });
+  assert.ok(candidates.includes(expected));
+});
+
 test("missing procfs and oversized launchers fall back to common locations", async (t) => {
   const h = await fixture(t);
   const expected = await h.config(path.join(h.home, "clash-for-linux", "runtime", "config.yaml"));

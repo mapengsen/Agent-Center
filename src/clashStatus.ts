@@ -1,4 +1,6 @@
 import * as vscode from "vscode";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
 import * as path from "node:path";
 import { ClashApiClient, findActiveGroup, resolveProxyChain } from "./clashApi";
 import { CLASH_TEST_URL, loadClashConnection, type ClashSettings } from "./clashConfig";
@@ -10,10 +12,25 @@ import { subscriptionDnsEnabled } from "./clashDns";
 import type { ClashWebProbe } from "./clashWebProbe";
 import { clashNodeNames, clashNodeTestContext, testClashNodes, type ClashNodeTests } from "./clashNodeTests";
 import { findBestClashNode, selectBestClashNode } from "./clashBestNode";
+import {
+  CLASH_INSTALL_COMMAND, DEFAULT_CLASH_INSTALL_REPO_URL, FALLBACK_CLASH_INSTALL_REPO_URL,
+  inspectInstallTarget, isWslEnvironment, prepareClashInstallScript, readInstallExitCode,
+  resolveBashExecutable, resolveInstallDirectory, validateInstallRepoUrl,
+} from "./clashInstall";
 import type { NetworkStatusPresentation } from "./networkStatus";
 
 interface NodeSelection { group: string; node: string }
 interface Pick { label: string; description?: string; detail?: string; value: string }
+interface ActiveInstall {
+  terminal: vscode.Terminal;
+  targetDirectory: string;
+  tempDirectory: string;
+  statusFile: string;
+  timer?: NodeJS.Timeout;
+  closeListener?: vscode.Disposable;
+}
+const INSTALL_WATCH_TIMEOUT_MS = 30 * 60 * 1000;
+const INSTALL_WATCH_POLL_MS = 1000;
 
 export class ClashStatusMonitor implements vscode.Disposable {
   private readonly statusBar: vscode.StatusBarItem;
@@ -37,6 +54,8 @@ export class ClashStatusMonitor implements vscode.Disposable {
   private nodeTestPending: Promise<void> | undefined;
   private dnsCachePending: Promise<void> | undefined;
   private dnsCacheAbort: AbortController | undefined;
+  private installedDirectory = "";
+  private activeInstall: ActiveInstall | undefined;
 
   public constructor(private readonly refreshNetworkAfterUpdate: () => Promise<void> = async () => {}) {
     this.statusBar = vscode.window.createStatusBarItem("agentStatus.clash", vscode.StatusBarAlignment.Right, 70);
@@ -64,18 +83,19 @@ export class ClashStatusMonitor implements vscode.Disposable {
 
   private async update(trigger: "automatic" | "manual", generation: number): Promise<void> {
     const settings = readSettings();
+    const effectiveInstallDir = settings.installDirectory || this.installedDirectory;
     let discovered = false;
     if (trigger === "manual") {
       this.showClashStatus("$(sync~spin) Google 测速中…", this.clashView?.tooltip ?? "正在检测 Clash 节点延迟…");
     }
     try {
-      const connection = await loadClashConnection(settings);
-      if (this.active(generation) && connection.configPath) this.refreshDnsCache(connection.configPath, settings.installDirectory ?? "", generation);
+      const connection = await loadClashConnection({ ...settings, installDirectory: effectiveInstallDir });
+      if (this.active(generation) && connection.configPath) this.refreshDnsCache(connection.configPath, effectiveInstallDir, generation);
       discovered = Boolean(connection.configPath || settings.controller || settings.secret);
       let subscription: string | undefined;
       this.noActiveSubscription = false;
       try {
-        const list = await (await discoverClashSubscriptions(connection.configPath, settings.installDirectory)).list();
+        const list = await (await discoverClashSubscriptions(connection.configPath, effectiveInstallDir)).list();
         if (!this.active(generation)) return;
         if (!list.active) {
           this.nodeTests = undefined;
@@ -88,7 +108,8 @@ export class ClashStatusMonitor implements vscode.Disposable {
           this.showClashStatus("$(globe) Clash 已停止", "**Clash 已停止**\n\n暂无活动订阅，添加或切换订阅后可重新启动。\n\n" + clashControlLinks() + "\n\n" +
             commandLink("添加订阅", "agentStatus.addClashSubscription") + " · " +
             commandLink("切换订阅", "agentStatus.chooseClashSubscription") + " · " +
-            commandLink("删除订阅", "agentStatus.removeClashSubscription"));
+            commandLink("删除订阅", "agentStatus.removeClashSubscription") + " · " +
+            commandLink("一键安装 Clash for Linux", CLASH_INSTALL_COMMAND));
           return;
         }
         const source = list.sources.find((item) => item.name === list.active);
@@ -119,7 +140,7 @@ export class ClashStatusMonitor implements vscode.Disposable {
       this.lastError = message(error);
       if (discovered) {
         try {
-          const connection = await loadClashConnection(settings);
+          const connection = await loadClashConnection({ ...settings, installDirectory: effectiveInstallDir });
           if (!this.active(generation)) return;
           if (!await controllerListening(connection.controller)) {
             if (!this.active(generation)) return;
@@ -133,9 +154,12 @@ export class ClashStatusMonitor implements vscode.Disposable {
           }
         } catch { /* Unreachable and stopped are different states. */ }
       }
-      // Windows without Clash retry quietly, in case the service is started later.
-      if (!discovered && !this.connectionFound && !settings.configPath && trigger === "automatic") this.hideClashStatus();
-      else this.renderError();
+      // On Linux without Clash, show a lightweight install entry; Windows retries quietly.
+      if (!discovered && !this.connectionFound && !settings.configPath) {
+        if (os.platform() === "linux") this.renderNotInstalled();
+        else if (trigger === "automatic") this.hideClashStatus();
+        else this.renderError();
+      } else this.renderError();
     }
   }
 
@@ -264,8 +288,9 @@ export class ClashStatusMonitor implements vscode.Disposable {
       await this.pending;
       if (!this.active(generation)) return;
       const settings = readSettings();
-      const connection = await loadClashConnection({ ...settings, configPath: settings.configPath || this.configPath });
-      const control = await discoverClashControl(connection.configPath, settings.installDirectory);
+      const effectiveInstallDir = settings.installDirectory || this.installedDirectory;
+      const connection = await loadClashConnection({ ...settings, configPath: settings.configPath || this.configPath, installDirectory: effectiveInstallDir });
+      const control = await discoverClashControl(connection.configPath, effectiveInstallDir);
       if (!this.active(generation)) return;
       const title = { start: "开启代理", stop: "关闭代理", update: "更新当前订阅", "subscription-dns": "让 DNS 使用订阅配置", "restore-dns": "恢复原 DNS 覆写" }[action];
       attempted = true;
@@ -395,8 +420,9 @@ export class ClashStatusMonitor implements vscode.Disposable {
       await this.pending;
       if (!this.active(generation)) return;
       const settings = readSettings();
-      const connection = await loadClashConnection(settings);
-      const manager = await discoverClashSubscriptions(connection.configPath, settings.installDirectory);
+      const effectiveInstallDir = settings.installDirectory || this.installedDirectory;
+      const connection = await loadClashConnection({ ...settings, installDirectory: effectiveInstallDir });
+      const manager = await discoverClashSubscriptions(connection.configPath, effectiveInstallDir);
       const list = action === "choose" || action === "remove"
         ? await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: "Clash：正在读取订阅名称…" },
           () => manager.list({ resolveNames: true }))
@@ -474,6 +500,145 @@ export class ClashStatusMonitor implements vscode.Disposable {
     }
   }
 
+  public async installClash(): Promise<void> {
+    if (this.disposed || !vscode.workspace.isTrusted || this.choosing) return;
+    if (os.platform() !== "linux") {
+      void vscode.window.showErrorMessage("一键安装 Clash for Linux 需要在 Linux / WSL 远程环境中执行，请先连接 Remote SSH / WSL 窗口。");
+      return;
+    }
+    if (this.activeInstall) {
+      this.activeInstall.terminal.show();
+      void vscode.window.showInformationMessage("Clash for Linux 安装终端已在运行，请在终端中查看进度或完成交互。");
+      return;
+    }
+    this.choosing = true;
+    const generation = this.generation;
+    const stillValid = () => !this.disposed && generation === this.generation && vscode.workspace.isTrusted;
+    try {
+      const settings = readSettings();
+      const primaryRepoUrl = validateInstallRepoUrl(settings.installRepoUrl ?? "");
+      const home = os.homedir();
+      const isWsl = await isWslEnvironment();
+      if (!stillValid()) return;
+      const defaultDir = settings.installDirectory || this.installedDirectory || "~/clash-for-linux";
+      const rawDirectory = await vscode.window.showInputBox({
+        title: "一键安装 Clash for Linux",
+        value: defaultDir,
+        prompt: "输入 Linux 安装目录（按回车默认 ~/clash-for-linux），将在集成终端克隆 wnlen/clash-for-linux 并运行 bash install.sh",
+        ignoreFocusOut: true,
+        validateInput: (value) => {
+          try { resolveInstallDirectory(value, home, { isWsl }); return undefined; }
+          catch (error) { return message(error); }
+        },
+      });
+      if (!rawDirectory || !stillValid()) return;
+      const targetDirectory = resolveInstallDirectory(rawDirectory, home, { isWsl });
+      const targetState = await inspectInstallTarget(targetDirectory);
+      if (!stillValid()) return;
+      if (targetState === "non-empty-other") {
+        void vscode.window.showErrorMessage("目标目录已存在且非空（且不含 install.sh），请换一个空目录或新路径：" + targetDirectory);
+        return;
+      }
+      if (targetState === "existing-repo") {
+        const choice = await vscode.window.showQuickPick<Pick>([
+          { label: "在现有目录运行 bash install.sh", value: "run", detail: targetDirectory + " · 跳过 git clone，保留已有配置与订阅" },
+          { label: "取消", value: "cancel" },
+        ], { placeHolder: "目录中已存在 clash-for-linux" });
+        if (choice?.value !== "run" || !stillValid()) return;
+      } else if (this.connectionFound && this.configPath) {
+        const choice = await vscode.window.showQuickPick<Pick>([
+          { label: "继续在新目录安装 Clash for Linux", value: "run", detail: "新目录：" + targetDirectory + "（当前已检测到：" + this.configPath + "）" },
+          { label: "取消", value: "cancel" },
+        ], { placeHolder: "当前主机已检测到 Clash，确认新建安装？" });
+        if (choice?.value !== "run" || !stillValid()) return;
+      }
+      const fallbackRepoUrl = primaryRepoUrl === FALLBACK_CLASH_INSTALL_REPO_URL ? undefined : FALLBACK_CLASH_INSTALL_REPO_URL;
+      const prepared = await prepareClashInstallScript({
+        targetDirectory,
+        primaryRepoUrl,
+        fallbackRepoUrl,
+        mode: targetState,
+      });
+      if (!stillValid()) {
+        await fs.rm(prepared.tempDirectory, { recursive: true, force: true }).catch(() => {});
+        return;
+      }
+      const bashPath = await resolveBashExecutable();
+      const terminal = vscode.window.createTerminal({
+        name: "安装 Clash for Linux",
+        ...(bashPath ? { shellPath: bashPath } : {}),
+      });
+      const installState: ActiveInstall = {
+        terminal,
+        targetDirectory,
+        tempDirectory: prepared.tempDirectory,
+        statusFile: prepared.statusFile,
+      };
+      this.activeInstall = installState;
+      if (typeof vscode.window.onDidCloseTerminal === "function") {
+        installState.closeListener = vscode.window.onDidCloseTerminal((closed) => {
+          if (closed === terminal) this.cleanupActiveInstall(installState);
+        });
+      }
+      this.watchActiveInstall(installState, Date.now());
+      terminal.show();
+      terminal.sendText(prepared.launchCommand, true);
+      void vscode.window.showInformationMessage("已在终端开始安装 Clash for Linux，如需输入订阅链接请在终端操作（直接回车可稍后添加）。");
+    } catch (error) {
+      if (stillValid()) void vscode.window.showErrorMessage("启动 Clash for Linux 安装失败：" + message(error));
+    } finally {
+      this.choosing = false;
+    }
+  }
+
+  private watchActiveInstall(installState: ActiveInstall, startedAt: number): void {
+    const poll = async () => {
+      if (this.disposed || this.activeInstall !== installState) return;
+      let exitCode: number | undefined;
+      try {
+        exitCode = await readInstallExitCode(installState.statusFile);
+      } catch {
+        this.cleanupActiveInstall(installState);
+        return;
+      }
+      if (this.disposed || this.activeInstall !== installState) return;
+      if (exitCode !== undefined) {
+        this.cleanupActiveInstall(installState);
+        if (!vscode.workspace.isTrusted) return;
+        if (exitCode === 0) {
+          this.installedDirectory = installState.targetDirectory;
+          await Promise.allSettled([
+            this.refresh("manual"),
+            Promise.resolve().then(() => this.refreshNetworkAfterUpdate()),
+          ]);
+          if (this.disposed) return;
+          void vscode.window.showInformationMessage(this.noActiveSubscription
+            ? "Clash for Linux 安装完成。暂无活动订阅，可在右下角悬浮卡片点击“添加订阅”。"
+            : "Clash for Linux 安装完成，已刷新代理与联网状态。");
+        } else {
+          void vscode.window.showWarningMessage("Clash for Linux 安装未完成（退出码 " + exitCode + "），请在“安装 Clash for Linux”终端查看详细日志。");
+        }
+        return;
+      }
+      if (Date.now() - startedAt >= INSTALL_WATCH_TIMEOUT_MS) {
+        this.cleanupActiveInstall(installState);
+        return;
+      }
+      installState.timer = setTimeout(() => { void poll(); }, INSTALL_WATCH_POLL_MS);
+    };
+    installState.timer = setTimeout(() => { void poll(); }, INSTALL_WATCH_POLL_MS);
+  }
+
+  private cleanupActiveInstall(installState: ActiveInstall | undefined): void {
+    if (!installState) return;
+    if (installState.timer) clearTimeout(installState.timer);
+    installState.timer = undefined;
+    installState.closeListener?.dispose();
+    installState.closeListener = undefined;
+    if (this.activeInstall === installState) this.activeInstall = undefined;
+    void fs.rm(installState.tempDirectory, { recursive: true, force: true }).catch(() => {});
+  }
+
   public reloadConfiguration(): void {
     this.cancelNodeTests();
     this.dnsCacheAbort?.abort();
@@ -512,11 +677,13 @@ export class ClashStatusMonitor implements vscode.Disposable {
       chain: this.snapshot?.chain, delay: this.snapshot?.delay,
       subscription: this.snapshot?.subscription,
       proxyStopped: this.proxyStopped,
+      installing: Boolean(this.activeInstall),
       updatedAt: this.snapshot?.updatedAt.toISOString(), lastError: this.lastError,
     };
   }
 
   public dispose(): void {
+    this.cleanupActiveInstall(this.activeInstall);
     this.cancelNodeTests();
     this.dnsCacheAbort?.abort();
     this.disposed = true;
@@ -561,7 +728,15 @@ export class ClashStatusMonitor implements vscode.Disposable {
     this.showClashStatus("$(globe) Clash 未连接", "**Clash 暂不可用**\n\n" + escapeMarkdown(this.lastError) + "\n\n" +
       commandLink("重试测速", "agentStatus.refreshClash") + " · " + commandLink("设置", "agentStatus.openSettings") + "\n\n" +
       commandLink("切换订阅", "agentStatus.chooseClashSubscription") + " · " + commandLink("添加订阅", "agentStatus.addClashSubscription") + " · " +
-      commandLink("删除订阅", "agentStatus.removeClashSubscription") + "\n\n" + clashControlLinks(), true);
+      commandLink("删除订阅", "agentStatus.removeClashSubscription") + " · " + commandLink("一键安装 Clash for Linux", CLASH_INSTALL_COMMAND) + "\n\n" + clashControlLinks(), true);
+  }
+
+  private renderNotInstalled(): void {
+    this.nodeTests = undefined;
+    this.showClashStatus("$(globe) Clash 未安装", "**Clash / Mihomo**\n\n未检测到已安装的 Clash / Mihomo。\n\n" +
+      commandLink("一键安装 Clash for Linux", CLASH_INSTALL_COMMAND) + " · " +
+      commandLink("重新检测", "agentStatus.refreshClash") + " · " +
+      commandLink("设置", "agentStatus.openSettings"), false);
   }
 
   private renderStopped(): void {
@@ -570,7 +745,8 @@ export class ClashStatusMonitor implements vscode.Disposable {
       "订阅配置已保留，可点击开启代理。\n\n" + clashControlLinks() + "\n\n" +
       commandLink("添加订阅", "agentStatus.addClashSubscription") + " · " +
       commandLink("切换订阅", "agentStatus.chooseClashSubscription") + " · " +
-      commandLink("删除订阅", "agentStatus.removeClashSubscription"));
+      commandLink("删除订阅", "agentStatus.removeClashSubscription") + " · " +
+      commandLink("一键安装 Clash for Linux", CLASH_INSTALL_COMMAND));
   }
 
   private showClashStatus(text: string, tooltip: string, warning = false): void {
@@ -603,7 +779,7 @@ function trustedMarkdown(value: string): vscode.MarkdownString {
   result.isTrusted = { enabledCommands: ["agentStatus.chooseClashNode", "agentStatus.refreshClash", "agentStatus.refreshNetwork", "agentStatus.openSettings",
     "agentStatus.chooseClashSubscription", "agentStatus.addClashSubscription", "agentStatus.removeClashSubscription",
     "agentStatus.startClash", "agentStatus.stopClash", "agentStatus.updateClashSubscription", "agentStatus.useSubscriptionDns", "agentStatus.restoreClashDns",
-    "agentStatus.testAllClashNodes", "agentStatus.cancelClashNodeTests", "agentStatus.testAndSelectBestClashNode"] };
+    "agentStatus.testAllClashNodes", "agentStatus.cancelClashNodeTests", "agentStatus.testAndSelectBestClashNode", CLASH_INSTALL_COMMAND] };
   return result;
 }
 
@@ -618,6 +794,7 @@ function readSettings(): ClashSettings {
     controller: config.get("controller", "").trim(), secret: config.get("secret", ""),
     configPath: config.get("configPath", "").trim(), group: config.get("group", "").trim(),
     installDirectory: config.get("installDirectory", "").trim(),
+    installRepoUrl: config.get("installRepoUrl", DEFAULT_CLASH_INSTALL_REPO_URL).trim(),
     testTimeoutMs: clamp(config.get("testTimeoutMs", 8000), 1000, 30000, 8000),
     updateIntervalSeconds: clamp(config.get("updateIntervalSeconds", 300), 30, 3600, 300),
   };

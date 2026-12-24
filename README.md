@@ -18,6 +18,7 @@ Agent Center puts Codex, Claude and Gemini usage quotas, Codex provider switchin
 | Gemini usage quotas | See remaining Gemini model quota and reset times from a signed-in Antigravity CLI. |
 | Quota display and refresh | Choose remaining/used mode for each provider, see colored usage markers, click to refresh, and use automatic refresh with failure retries. |
 | Live GPU/CPU monitor | Hover over GPU for a native floating card; move away to hide it. Read `可用服务器.md` from the current workspace root and click a server name to switch CPU/GPU monitoring. Refresh the selected machine every two seconds, with pause/resume and single refresh. |
+| Git repository scan | Add missing scan depth and ignored folder settings. Click **Git 扫描** in the status bar to remove or restore the defaults. |
 | File watcher diagnostics | Check that the existing workspace watcher delivers file events. Give slow startup scans time to finish and show matching current-session errors with a reload action. |
 | Remote VS Code heap | View the actual V8 heap limit and configure or restore the Linux Remote SSH server's heap startup option. |
 | Remote network speed | See the selected Linux host's download and upload rates next to CPU usage in the GPU hover. |
@@ -30,6 +31,7 @@ Agent Center puts Codex, Claude and Gemini usage quotas, Codex provider switchin
 | Update the current subscription | Download, force-load and verify the active source, preserving available manual choices. After success, immediately refresh Google connectivity, current-node state and all loaded node delays without selecting a new node. Restore on update failure; updates while stopped keep the service stopped. |
 | Use subscription DNS | Fetch fresh subscription DNS, falling back to a per-host cache refreshed every five days. Remove conflicting overrides and verify DNS while retaining host listeners, IPv6, nodes and rules. Includes backup, restore and a separate webpage check. Linux/WSL only. |
 | Add, switch and delete subscriptions | Paste a URL to detect its name, save without switching or apply immediately, view the active subscription, and delete any subscription. Deleting the active source switches to the next enabled one; without a replacement, Clash stops. Requires compatible clash-for-linux. |
+| One-click Clash for Linux installer | Clone [wnlen/clash-for-linux](https://github.com/wnlen/clash-for-linux) via `ghfast.top` (falling back to GitHub) and run `bash install.sh` in an integrated Linux/WSL terminal, then automatically refresh Clash and connectivity status. Shows a lightweight `Clash 未安装` entry on Linux when missing. |
 | Recover Codex file links | Open supported absolute file links with `code -r`, including images, PDF, SVG, Markdown, CSV, TOML and Office files: **30 default formats**, with a configurable list. Recover failed opens and clean text tabs; preserve unsaved edits and prevent reopen loops. |
 | Remote use, settings and diagnostics | Run in the current local or remote extension host, configure feature switches, credentials and proxies, and inspect quota, connectivity, Clash and file-link diagnostics. |
 
@@ -55,6 +57,21 @@ Agent Center puts Codex, Claude and Gemini usage quotas, Codex provider switchin
 ![Agent Center status bar preview](image.png)
 
 The image shows the quota items. A combined connectivity and Clash example is `✅️ 🌐 √ Google（1605 ms）`: the leading icon is the extension-host check, and the latency is the independent Clash node test.
+
+## Git repository scan
+
+When you open or add a trusted folder, Agent Center adds the following defaults to its `.vscode/settings.json` if the keys are missing. Existing settings take priority, including shared settings in a multi-root workspace.
+
+```json
+{
+  "git.repositoryScanMaxDepth": 3,
+  "git.repositoryScanIgnoredFolders": ["node_modules", "outputs", "data", "analysis_results"]
+}
+```
+
+Click **Git 扫描** in the status bar to remove entries that still match these defaults. Agent Center remembers this choice for that folder when you reopen the workspace. Click again to restore missing entries. In a multi-root workspace, select the folder to change.
+
+These settings only affect automatic Git repository discovery. They leave `.gitignore` and file watcher rules unchanged. Turn off `agentStatus.gitScan.enabled` to stop automatic writes and hide the button while keeping existing settings.
 
 ## File watcher diagnostics
 
@@ -204,6 +221,15 @@ Click “添加订阅” / “切换订阅” / “删除订阅” in the status
 
 The hover also shows the active subscription's cached name (or source hostname) and native identifier.
 
+### One-click install Clash for Linux
+
+In a Linux or WSL remote window without a detected Clash installation, the status bar shows a lightweight **Clash 未安装** entry whose hover includes **一键安装 Clash for Linux**. The same link appears in the regular Clash hover and in the Command Palette as **Agent Center: Install Clash for Linux**.
+
+- Prompts for the target Linux directory (defaults to `~/clash-for-linux`) and blocks WSL `/mnt/<drive>` Windows mounts.
+- Runs `git clone --branch master --depth 1` from `https://ghfast.top/https://github.com/wnlen/clash-for-linux.git` (falling back to `https://github.com/wnlen/clash-for-linux.git` on mirror failure, or a custom URL via `agentStatus.clash.installRepoUrl`) and executes `bash install.sh` inside a VS Code integrated terminal.
+- Reuses existing `clash-for-linux` checkouts (skipping `git clone` after confirmation to preserve existing config and subscriptions) and refuses to overwrite unrelated non-empty directories.
+- Because `install.sh` runs interactively in the terminal, you can follow live progress and enter a subscription URL when prompted (or press Enter to add one later). When installation exits with code `0`, Agent Center automatically refreshes Clash and Google connectivity status.
+
 ## Opening files from Codex
 
 Update Agent Center, reload the VS Code window, and click an existing absolute file-path link in Codex. If Codex records the supported open failure, Agent Center runs `code -r` with that path. No special link format or changes to Codex are required. These 30 extensions are enabled by default:
@@ -262,6 +288,7 @@ Open the command palette with `Ctrl+Shift+P` / `Cmd+Shift+P` and search for **Ag
 
 | Command | Purpose |
 | --- | --- |
+| Agent Center: 添加或移除 Git 仓库扫描配置 | Remove or restore Git scan defaults for a workspace folder. |
 | Agent Center: Start NVIDIA GPU Monitor | Show the native GPU/CPU hover and start/resume sampling. |
 | Agent Center: Pause NVIDIA GPU Monitor | Stop sampling and retain the last frame. |
 | Agent Center: Refresh NVIDIA GPU Once | Read one sample without restarting a paused watch. |
@@ -286,6 +313,7 @@ Open the command palette with `Ctrl+Shift+P` / `Cmd+Shift+P` and search for **Ag
 | Agent Center: Add Clash Subscription | Paste a URL, detect its name, then save or switch. |
 | Agent Center: Choose Clash Subscription | Select and apply a saved subscription. |
 | Agent Center: Remove Clash Subscription | Confirm deletion, switching or stopping Clash when needed. |
+| Agent Center: Install Clash for Linux | Clone `wnlen/clash-for-linux` and run `bash install.sh` in a Linux/WSL integrated terminal, refreshing status when done. |
 | Agent Center: Restart Codex File Link Listener | Restart log detection and text-tab recovery. |
 | Agent Center: Show Diagnostics | Inspect all monitors in the Agent Center output channel. |
 | Agent Center: 远程 VS Code 堆内存 | View the running heap limit, configure a limit in MiB, or restore the original `INSPECT` entry. |
@@ -298,6 +326,7 @@ Search for **Agent Center** in Settings, or run **Agent Center: Open Settings**.
 | Settings group | Enable/disable | Other options |
 | --- | --- | --- |
 | GPU/CPU monitor | `agentStatus.gpu.enabled` | `nvidiaSmiPath` |
+| Git repository scan | `agentStatus.gitScan.enabled` | — |
 | File watcher diagnostics | `agentStatus.fileWatcher.enabled` | — |
 | Codex provider switching | `agentStatus.codexProvider.enabled` | `pythonPath` |
 | Codex quota | `agentStatus.codex.enabled` | `credentialsPath`, `usageDisplayMode`, `usageUpdateIntervalSeconds`, `proxyUrl` |
@@ -305,7 +334,7 @@ Search for **Agent Center** in Settings, or run **Agent Center: Open Settings**.
 | Extension-host Google check | `agentStatus.network.enabled` | `testTimeoutMs`, `updateIntervalSeconds` |
 | Remote network speed | `agentStatus.networkSpeed.enabled` | `interface` |
 | Gemini quota | `agentStatus.gemini.enabled` | `cliPath`, `usageUpdateIntervalSeconds` |
-| Clash nodes and subscriptions | `agentStatus.clash.enabled` | `configPath`, `controller`, `secret`, `installDirectory`, `group`, `testTimeoutMs`, `updateIntervalSeconds` |
+| Clash nodes and subscriptions | `agentStatus.clash.enabled` | `configPath`, `controller`, `secret`, `installDirectory`, `installRepoUrl`, `group`, `testTimeoutMs`, `updateIntervalSeconds` |
 | Codex file-link recovery | `agentStatus.codexImageLinks.enabled` | `extensions`, `reopenTextDocuments`, `logFile` |
 
 Each option in the last column uses its row's prefix, for example `agentStatus.network.updateIntervalSeconds`. With Remote SSH, WSL or containers, use the current remote environment's settings and paths. Existing legacy Notifyer quota settings are used as fallbacks when the corresponding Agent Center setting is not explicitly configured.

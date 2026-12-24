@@ -1,5 +1,19 @@
 # Changelog / 更新日志
 
+## 0.1.58 - 2026-12-24
+
+### Added / 新增
+
+- Add one-click Clash for Linux installation from the Clash hover and Command Palette. Clones `wnlen/clash-for-linux` via `ghfast.top` (falling back to GitHub) and runs `bash install.sh` in an integrated Linux/WSL terminal, automatically refreshing Clash and Google connectivity status upon completion. Show a lightweight `Clash 未安装` entry on Linux when Clash is not yet installed.
+- 在 Clash 悬浮卡片和命令面板新增“一键安装 Clash for Linux”。在集成终端通过 `ghfast.top` 镜像（失败自动回退 GitHub）克隆 `wnlen/clash-for-linux` 并运行 `bash install.sh`，安装完成后自动刷新 Clash 与联网状态；Linux 未安装 Clash 时在状态栏显示轻量的 `Clash 未安装` 安装入口。
+
+## 0.1.57 - 2026-12-14
+
+### Added / 新增
+
+- Agent Center fills in missing Git repository scan settings in trusted workspace folders. Use the Git scan button to remove or restore the defaults for each folder.
+- 在受信任的工作区目录中自动补齐 Git 仓库扫描设置。点击状态栏的“Git 扫描”可按目录移除或恢复默认配置。
+
 ## 0.1.56 - 2026-12-10
 
 ### Added / 新增

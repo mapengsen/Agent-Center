@@ -15,6 +15,7 @@ export interface ClashSettings {
   testTimeoutMs: number;
   updateIntervalSeconds: number;
   installDirectory?: string;
+  installRepoUrl?: string;
 }
 export interface ClashConnection extends ClashApiOptions {
   configPath: string;

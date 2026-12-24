@@ -1,5 +1,6 @@
 import type { ClashState, DelayResult } from "./clashApi";
 import { resolveProxyChain } from "./clashApi";
+import { CLASH_INSTALL_COMMAND } from "./clashInstall";
 import { sortedNodeDelays, type ClashNodeTests } from "./clashNodeTests";
 
 export interface ClashSnapshot {
@@ -63,7 +64,8 @@ export function clashTooltip(snapshot: ClashSnapshot): string {
     commandLink("设置", "agentStatus.openSettings"));
   lines.push(commandLink("切换订阅", "agentStatus.chooseClashSubscription") + " · " +
     commandLink("添加订阅", "agentStatus.addClashSubscription") + " · " +
-    commandLink("删除订阅", "agentStatus.removeClashSubscription"));
+    commandLink("删除订阅", "agentStatus.removeClashSubscription") + " · " +
+    commandLink("一键安装 Clash for Linux", CLASH_INSTALL_COMMAND));
   if (snapshot.nodeTests) {
     const tests = snapshot.nodeTests;
     lines.push("**全部节点测速**：" + tests.results.length + "/" + tests.total +

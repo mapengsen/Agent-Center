@@ -252,7 +252,7 @@ test("status-bar click opens the existing native hover with trusted actions and 
   assert.match(hover.value, /3349 ms/);
   assert.match(hover.value, /我的机场（default）/);
   assert.doesNotMatch(hover.value, /showClashDetails/);
-  for (const command of ["chooseClashNode", "refreshClash", "openSettings", "chooseClashSubscription", "addClashSubscription", "removeClashSubscription", "startClash", "stopClash", "updateClashSubscription", "useSubscriptionDns", "restoreClashDns", "testAllClashNodes", "cancelClashNodeTests", "testAndSelectBestClashNode"]) {
+  for (const command of ["chooseClashNode", "refreshClash", "openSettings", "chooseClashSubscription", "addClashSubscription", "removeClashSubscription", "installClash", "startClash", "stopClash", "updateClashSubscription", "useSubscriptionDns", "restoreClashDns", "testAllClashNodes", "cancelClashNodeTests", "testAndSelectBestClashNode"]) {
     if (command === "cancelClashNodeTests") { assert.ok(hover.isTrusted.enabledCommands.includes("agentStatus." + command)); continue; }
     assert.ok(hover.value.includes("command:agentStatus." + command));
     assert.ok(hover.isTrusted.enabledCommands.includes("agentStatus." + command));

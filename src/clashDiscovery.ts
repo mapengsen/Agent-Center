@@ -34,7 +34,7 @@ export async function discoverClashConfigCandidates(home: string, options: Clash
       path.join(home, ".local", "bin"), "/usr/local/bin", "/usr/bin",
     ];
     for (const directory of new Set(directories)) {
-      for (const name of ["clash", "clashctl", "mihomo"]) {
+      for (const name of ["clash", "clashctl", "clashctl-bin", "mihomo"]) {
         const command = path.join(directory, name);
         try {
           const resolved = await fs.realpath(command);
@@ -46,7 +46,7 @@ export async function discoverClashConfigCandidates(home: string, options: Clash
     // clash/clashtest are often shell functions, absent from the extension host's PATH.
     const shellFiles = options.shellFiles ?? [
       path.join(home, ".bashrc"), path.join(home, ".bash_profile"), path.join(home, ".profile"),
-      path.join(home, ".zshrc"), "/etc/profile.d/clash.sh", "/etc/profile.d/clashctl.sh",
+      path.join(home, ".zshrc"), "/etc/profile.d/clash.sh", "/etc/profile.d/clashctl.sh", "/etc/profile.d/clash-for-linux.sh",
       path.join(home, ".config", "clash-for-linux", "profile.sh"),
     ];
     for (const file of shellFiles) {
@@ -106,6 +106,9 @@ function launcherConfigs(text: string): string[] {
       candidates.push(path.join(match[1], match[2] === "cmd" ? "resources" : "runtime", match[2] === "cmd" ? "runtime.yaml" : "config.yaml"));
     }
     for (const match of line.matchAll(/((?:[A-Za-z]:)?\/[^\r\n"'`$;|&<>]*?)\/scripts\/core\/alias\.sh/g)) {
+      candidates.push(...clashInstallationConfigs(match[1]));
+    }
+    for (const match of line.matchAll(/\bCLASH_FOR_LINUX_PROJECT_DIR\s*=\s*["']?((?:[A-Za-z]:)?\/[^\r\n"'`$;|&<>]+?)["']?(?:\s|$)/g)) {
       candidates.push(...clashInstallationConfigs(match[1]));
     }
     const binary = line.match(/^((?:[A-Za-z]:)?\/[^\r\n"'`$;|&<>]+)\/runtime\/bin\/(?:mihomo|clash)(?:[-_.][^/]*)?$/i);

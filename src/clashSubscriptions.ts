@@ -8,6 +8,7 @@ import axios from "axios";
 import { JSON_SCHEMA, load } from "js-yaml";
 import { ClashApiClient, type ClashProxies } from "./clashApi";
 import type { ClashConnection } from "./clashConfig";
+import { discoverClashConfigCandidates, type ClashDiscoveryOptions } from "./clashDiscovery";
 import { clashInstallationConfigs, clashInstallationLayout } from "./clashLayout";
 import { withClashLock, loadAndVerifyClashConfig } from "./clashRuntime";
 
@@ -253,13 +254,19 @@ function availableSubscriptionName(title: string, existing: string[]): string {
 
 export async function discoverClashSubscriptions(
   configPath: string, installDirectory = "", home = os.homedir(),
-  options: { platform?: NodeJS.Platform; hostname?: string } = {},
+  options: { platform?: NodeJS.Platform; hostname?: string; discovery?: ClashDiscoveryOptions } = {},
 ): Promise<ClashSubscriptions> {
   if ((options.platform ?? process.platform) === "win32") throw new Error("订阅管理需要运行于 Linux/WSL 的 clash-for-linux 环境，请在远程窗口使用。");
   const layout = clashInstallationLayout(configPath);
   const hostname = options.hostname ?? os.hostname();
+  const discoveredRoots = !installDirectory.trim() && !layout
+    ? (await discoverClashConfigCandidates(home, { platform: options.platform ?? process.platform, ...options.discovery }))
+      .map((candidate) => clashInstallationLayout(candidate)?.root)
+      .filter((root): root is string => Boolean(root))
+    : [];
   const roots = installDirectory.trim() ? [expandHome(installDirectory.trim(), home)] : [
     ...(layout ? [layout.root] : []),
+    ...discoveredRoots,
     path.join(home, "clash-for-linux"), path.join(home, ".local", "share", "clash-for-linux"), "/opt/clash-for-linux",
   ];
   for (const root of new Set(roots)) {

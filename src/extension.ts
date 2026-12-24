@@ -4,8 +4,10 @@ import { CodexUsageMonitor } from "./codexUsage";
 import { GeminiUsageMonitor, REFRESH_GEMINI_COMMAND } from "./geminiUsage";
 import { CodexImageLinkMonitor } from "./codexImageLinks";
 import { ClashStatusMonitor } from "./clashStatus";
+import { CLASH_INSTALL_COMMAND } from "./clashInstall";
 import { NetworkStatusMonitor } from "./networkStatus";
 import { FileWatcherStatusMonitor } from "./fileWatcherStatus";
+import { GitScanSettings, TOGGLE_GIT_SCAN } from "./gitScan";
 import { CodexProviderSwitcher } from "./codexProvider";
 import { GpuStatusMonitor } from "./gpuStatus";
 import { WorkspaceGpuServers } from "./gpuServerCatalog";
@@ -20,6 +22,7 @@ export function activate(context: vscode.ExtensionContext): void {
   const clashStatus = new ClashStatusMonitor(() => networkStatus.refreshAfterProxyChange());
   const networkStatus = new NetworkStatusMonitor((status) => clashStatus.setNetworkStatus(status));
   const fileWatcher = new FileWatcherStatusMonitor(context);
+  const gitScan = new GitScanSettings(context.workspaceState);
   const diagnostics = vscode.window.createOutputChannel("Agent Center");
   const codexProvider = new CodexProviderSwitcher(context);
   const gpuHostKeys = new SavedGpuHostKeys(context.globalState);
@@ -34,9 +37,12 @@ export function activate(context: vscode.ExtensionContext): void {
     clashStatus,
     networkStatus,
     fileWatcher,
+    gitScan,
     diagnostics,
     codexProvider,
     gpu,
+    vscode.commands.registerCommand(TOGGLE_GIT_SCAN, () => gitScan.toggle()),
+    vscode.workspace.onDidChangeWorkspaceFolders(event => { void gitScan.start(event.added); }),
     vscode.commands.registerCommand(REMOTE_HEAP_COMMAND, () => remoteHeap.open()),
     vscode.commands.registerCommand("agentStatus.showGpuMonitor", () => gpu.show()),
     vscode.commands.registerCommand("agentStatus.pauseGpuMonitor", () => gpu.pause()),
@@ -60,6 +66,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand("agentStatus.addClashSubscription", () => clashStatus.manageSubscriptions("add")),
     vscode.commands.registerCommand("agentStatus.chooseClashSubscription", () => clashStatus.manageSubscriptions("choose")),
     vscode.commands.registerCommand("agentStatus.removeClashSubscription", () => clashStatus.manageSubscriptions("remove")),
+    vscode.commands.registerCommand(CLASH_INSTALL_COMMAND, () => clashStatus.installClash()),
     vscode.commands.registerCommand(
       "agentStatus.chooseCodexUsageDisplayMode",
       () => codexUsage.chooseDisplayMode(),
@@ -96,6 +103,7 @@ export function activate(context: vscode.ExtensionContext): void {
       if (event.affectsConfiguration("agentStatus.gpu")) gpu.reloadConfiguration();
       if (event.affectsConfiguration("agentStatus.networkSpeed")) gpu.reloadNetworkConfiguration();
       if (event.affectsConfiguration("agentStatus.fileWatcher.enabled")) fileWatcher.scheduleStartupCheck();
+      if (event.affectsConfiguration("agentStatus.gitScan.enabled")) void gitScan.start();
       if (event.affectsConfiguration("agentStatus.codexProvider")) void codexProvider.refresh();
       if (event.affectsConfiguration("agentStatus.codexImageLinks") ||
           event.affectsConfiguration("codexImageOpener.enabled")) {
@@ -138,6 +146,7 @@ export function activate(context: vscode.ExtensionContext): void {
       }
     }),
     vscode.workspace.onDidGrantWorkspaceTrust(() => {
+      void gitScan.start();
       geminiUsage.reloadConfiguration();
       void codexImageLinks.restart();
       clashStatus.reloadConfiguration();
@@ -148,6 +157,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.extensions.onDidChange(() => { void codexImageLinks.restart(); }),
   );
 
+  void gitScan.start();
   codexUsage.start();
   codexProvider.start();
   claudeUsage.start();

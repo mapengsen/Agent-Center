@@ -2,7 +2,7 @@
   "name": "codex-claude-agent-status",
   "displayName": "Agent Center",
   "description": "Codex, Claude and Gemini quotas, Codex provider switching, GPU/CPU and network monitoring, Google connectivity, Clash controls, file-link recovery and file watcher diagnostics.",
-  "version": "0.1.56",
+  "version": "0.1.58",
   "publisher": "pengsen",
   "license": "MIT",
   "icon": "resources/images/agent-center.png",
@@ -53,6 +53,10 @@
       }
     },
     "commands": [
+      {
+        "command": "agentStatus.toggleGitScan",
+        "title": "Agent Center: 添加或移除 Git 仓库扫描配置"
+      },
       {
         "command": "agentStatus.configureRemoteHeap",
         "title": "Agent Center: 远程 VS Code 堆内存"
@@ -130,6 +134,10 @@
         "title": "Agent Center: Remove Clash Subscription"
       },
       {
+        "command": "agentStatus.installClash",
+        "title": "Agent Center: Install Clash for Linux"
+      },
+      {
         "command": "agentStatus.refreshCodexUsage",
         "title": "Agent Center: Refresh Codex Usage"
       },
@@ -169,6 +177,11 @@
     "configuration": {
       "title": "Agent Center",
       "properties": {
+        "agentStatus.gitScan.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "打开受信任的文件夹时，在 .vscode/settings.json 中补齐缺失的 Git 仓库扫描配置。扫描深度为 3，跳过 node_modules、outputs、data 和 analysis_results。点击状态栏的“Git 扫描”移除或重新添加。关闭此功能会隐藏按钮并停止自动添加，已有配置保留。"
+        },
         "agentStatus.fileWatcher.enabled": {
           "type": "boolean",
           "default": true,
@@ -302,6 +315,12 @@
           "scope": "machine-overridable",
           "description": "Linux/WSL 远程环境中的 clash-for-linux 安装目录，用于订阅管理。留空根据运行配置和常见目录查找；支持 runtime/config.yaml 及 runtime/hosts/<主机名>/config.yaml。订阅保存在对应运行目录的 subscriptions.yaml，不写入 VS Code 设置或日志。"
         },
+        "agentStatus.clash.installRepoUrl": {
+          "type": "string",
+          "default": "https://ghfast.top/https://github.com/wnlen/clash-for-linux.git",
+          "scope": "machine-overridable",
+          "description": "一键安装 Clash for Linux 时使用的 Git 仓库地址，默认使用 ghfast.top 镜像加速；克隆失败时自动回退到 GitHub 原地址。留空恢复默认。"
+        },
         "agentStatus.clash.group": {
           "type": "string",
           "default": "",
@@ -429,7 +448,7 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
-    "test:unit": "npm run compile && node --test out/test/core.test.js out/test/geminiQuota.test.js out/test/codexImageLinks.test.js out/test/codeCli.test.js out/test/textEditorLinks.test.js out/test/clash.test.js out/test/clashDiscovery.test.js out/test/clashSubscriptions.test.js out/test/clashControl.test.js out/test/network.test.js out/test/networkSpeed.test.js out/test/codexProvider.test.js out/test/clashDns.test.js out/test/clashNodeTests.test.js out/test/clashBestNode.test.js out/test/gpu.test.js out/test/cpu.test.js out/test/gpuServers.test.js out/test/gpuServerCatalog.test.js out/test/fileWatcher.test.js out/test/remoteHeap.test.js",
+    "test:unit": "npm run compile && node --test out/test/core.test.js out/test/geminiQuota.test.js out/test/codexImageLinks.test.js out/test/codeCli.test.js out/test/textEditorLinks.test.js out/test/clash.test.js out/test/clashDiscovery.test.js out/test/clashSubscriptions.test.js out/test/clashControl.test.js out/test/clashInstall.test.js out/test/network.test.js out/test/networkSpeed.test.js out/test/codexProvider.test.js out/test/clashDns.test.js out/test/clashNodeTests.test.js out/test/clashBestNode.test.js out/test/gpu.test.js out/test/cpu.test.js out/test/gpuServers.test.js out/test/gpuServerCatalog.test.js out/test/fileWatcher.test.js out/test/gitScan.test.js out/test/remoteHeap.test.js",
     "vscode:prepublish": "npm run compile",
     "package": "npm run compile && vsce package"
   },

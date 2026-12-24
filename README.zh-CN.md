@@ -18,6 +18,7 @@ Agent Center 将 Codex / Claude / Gemini 使用额度、Codex 服务商切换与
 | Gemini 使用额度 | 从已登录的 Antigravity CLI 读取 Gemini 模型的剩余额度和重置时间。 |
 | 额度显示与刷新 | 为两个服务分别选择剩余/已使用模式，用彩色标记查看使用程度；支持点击刷新、定时刷新和失败重试。 |
 | GPU/CPU 实时监控 | 悬停 GPU 展示原生浮动卡片，移开隐藏；读取当前工作区根目录的 `可用服务器.md`，点击服务器名称切换 CPU/GPU 状态，每 2 秒更新当前选中的机器，保留暂停、继续和单次刷新。 |
+| Git 仓库扫描 | 在工作区中补齐扫描深度和跳过的目录。点击状态栏的“Git 扫描”可移除或恢复默认配置。 |
 | 文件监视诊断 | 启动时验证工作区文件事件。未收到时低频复测，给大型工作区留出扫描时间。悬停可查看当前连接的相关报错。 |
 | 远程 VS Code 堆内存 | 查看 V8 实际堆上限，在 Linux Remote SSH 窗口设置或恢复服务器的堆启动参数。 |
 | 远程服务器网速 | 在 GPU 浮窗的 CPU 总占用右侧查看选中 Linux 服务器的实时下行和上行速度。 |
@@ -30,6 +31,7 @@ Agent Center 将 Codex / Claude / Gemini 使用额度、Codex 服务商切换与
 | 更新当前订阅 | 重新下载当前订阅并校验、强制加载到运行中的 Clash，保留仍可用的手动节点选择；成功后立即重测 Google 联网、当前节点和全部已加载节点，不自动切换节点。失败恢复原配置，关闭时更新后仍保持关闭。 |
 | DNS 使用订阅配置 | 优先下载最新订阅 DNS，失败时使用每 5 天更新的本机缓存；移除冲突覆写并核验，保留监听、IPv6、节点与规则。提供备份、恢复原覆写和独立网页验证。支持 Linux/WSL。 |
 | 添加、切换、删除订阅 | 直接粘贴链接自动识别名称，可仅保存或立即切换，显示当前订阅，并可删除任意订阅。删除活动订阅时自动切换到下一个已启用订阅；无可用替代时停止 Clash。需要兼容的 clash-for-linux。 |
+| 一键安装 Clash for Linux | 在右下角悬浮卡片或命令面板一键克隆 [wnlen/clash-for-linux](https://github.com/wnlen/clash-for-linux)（默认走 `ghfast.top` 加速，失败回退 GitHub）并在集成终端运行 `bash install.sh`，完成后自动刷新状态；Linux 未检测到 Clash 时显示 `Clash 未安装` 入口。 |
 | Codex 文件链接补开 | 通过 `code -r` 补开支持的绝对路径链接，默认 **30 种格式**，包含图片、PDF、SVG、Markdown、CSV、TOML 和 Office，可自定义列表；覆盖打开失败与未修改文本标签页，保留未保存修改并防止重复重开。 |
 | 远程环境、设置与诊断 | 在当前本地或远程扩展宿主运行，支持功能开关、凭据与代理配置，并查看额度、联网、Clash 和文件补开的诊断结果。 |
 
@@ -55,6 +57,21 @@ Agent Center 将 Codex / Claude / Gemini 使用额度、Codex 服务商切换与
 ![Agent Center 状态栏预览](image.png)
 
 上图展示额度状态项。联网与 Clash 合并显示的示例为 `✅️ 🌐 √ Google（1605 ms）`：最前面的图标表示扩展宿主检测结果，后面的延迟来自独立的 Clash 节点测速。
+
+## Git 仓库扫描
+
+打开或添加受信任的工作区文件夹时，Agent Center 默认在该目录的 `.vscode/settings.json` 中补齐以下两项。已有设置优先，包括多文件夹工作区的共享设置。
+
+```json
+{
+  "git.repositoryScanMaxDepth": 3,
+  "git.repositoryScanIgnoredFolders": ["node_modules", "outputs", "data", "analysis_results"]
+}
+```
+
+点击右下角 **Git 扫描** 移除仍与上面相同的配置。插件会记住这个目录在当前工作区的选择，重新打开时仍保持移除。再点一次可补回缺失的配置。多文件夹工作区会先让你选择目录。
+
+这些设置只控制 Git 自动查找仓库的范围。它们不会改动 `.gitignore` 或文件监视规则。关闭 `agentStatus.gitScan.enabled` 可停止自动写入并隐藏按钮，已有配置会保留。
 
 ## 文件监视诊断
 
@@ -204,6 +221,15 @@ Codex 默认读取 `CODEX_HOME/auth.json` 或 `~/.codex/auth.json`，Claude 默�
 - 支持普通目录和按主机隔离的运行目录。旧版 `scripts/cmd/clashctl.sh` 安装也支持这三个操作，使用其原生 `clashon` / `clashoff` / `clashsub update`；旧版关闭后仍能从 Shell 注册入口重新识别配置。
 - 开关在当前扩展宿主所在的 Linux/WSL 环境执行。原生脚本管理服务和持久代理状态；已有终端及已启动的 VS Code 进程环境变量不会被子进程直接改写，必要时重新打开终端或重新连接远程窗口。前方 Google 联网图标继续按其独立检测周期更新。
 
+### 一键安装 Clash for Linux
+
+在 Linux / WSL 远程窗口中，当尚未检测到 Clash 时，状态栏会显示轻量的 **Clash 未安装**，悬停卡片可直接点击 **一键安装 Clash for Linux**；已安装 Clash 时的悬浮卡片及命令面板（**Agent Center: Install Clash for Linux**）同样提供此入口。
+
+- 默认安装目录为 `~/clash-for-linux`（回车即可确认），也可自定义其他 Linux 原生路径；WSL 环境会自动拦截 `/mnt/<盘符>` Windows 挂载目录。
+- 默认通过 `https://ghfast.top/https://github.com/wnlen/clash-for-linux.git` 执行 `git clone --branch master --depth 1` 并进入目录运行 `bash install.sh`；镜像克隆失败时自动回退至 GitHub 原地址，也可通过 `agentStatus.clash.installRepoUrl` 自定义镜像地址。
+- 目标目录已有 `install.sh` 时，确认后会跳过克隆直接重新运行 `bash install.sh`，保留现有配置与订阅；遇到非空无关目录会拒绝覆盖。
+- 安装在 VS Code 集成终端中执行，可直接看到下载进度并在提示时输入订阅链接（直接回车可稍后通过“添加订阅”配置）。安装成功退出后，插件会自动刷新 Clash 与 Google 联网状态。
+
 ## 打开 Codex 对话中的文件
 
 更新 Agent Center 并重新加载 VS Code 窗口后，直接点击 Codex 对话中原有的文件绝对路径链接。如果 Codex 记录了受支持的打开失败日志，Agent Center 会执行 `code -r` 打开该路径。无需专用链接，也无需修改 Codex。默认支持以下 30 种扩展名：
@@ -262,6 +288,7 @@ Agent Center 只读取当前窗口原有 `Codex.log` 的新增内容，启动时
 
 | 命令 | 用途 |
 | --- | --- |
+| Agent Center: 添加或移除 Git 仓库扫描配置 | 切换当前文件夹的 Git 扫描默认配置。 |
 | Agent Center: Start NVIDIA GPU Monitor | 显示原生 GPU/CPU 悬浮卡片并开始/继续监控。 |
 | Agent Center: Pause NVIDIA GPU Monitor | 暂停并保留最后一帧。 |
 | Agent Center: Refresh NVIDIA GPU Once | 读取一轮，暂停时不会自动恢复持续监控。 |
@@ -286,6 +313,7 @@ Agent Center 只读取当前窗口原有 `Codex.log` 的新增内容，启动时
 | Agent Center: Add Clash Subscription | 粘贴链接识别名称，再选择保存或立即切换。 |
 | Agent Center: Choose Clash Subscription | 选择并应用已保存订阅。 |
 | Agent Center: Remove Clash Subscription | 确认删除订阅，必要时自动切换或停止 Clash。 |
+| Agent Center: Install Clash for Linux | 在 Linux/WSL 集成终端一键克隆 `wnlen/clash-for-linux` 并运行 `bash install.sh`，完成后自动刷新状态。 |
 | Agent Center: Restart Codex File Link Listener | 重启日志定位与文本标签页补开监听。 |
 | Agent Center: Show Diagnostics | 在 Agent Center 输出面板查看全部功能的诊断结果。 |
 | Agent Center: 远程 VS Code 堆内存 | 查看实际堆上限、设置上限或恢复原 `INSPECT` 项。 |
@@ -298,6 +326,7 @@ Agent Center 只读取当前窗口原有 `Codex.log` 的新增内容，启动时
 | 设置分组 | 启用/关闭 | 其他选项 |
 | --- | --- | --- |
 | GPU/CPU 监控 | `agentStatus.gpu.enabled` | `nvidiaSmiPath` |
+| Git 仓库扫描 | `agentStatus.gitScan.enabled` | — |
 | 文件监视诊断 | `agentStatus.fileWatcher.enabled` | — |
 | Codex 服务商切换 | `agentStatus.codexProvider.enabled` | `pythonPath` |
 | Codex 额度 | `agentStatus.codex.enabled` | `credentialsPath`、`usageDisplayMode`、`usageUpdateIntervalSeconds`、`proxyUrl` |
@@ -305,7 +334,7 @@ Agent Center 只读取当前窗口原有 `Codex.log` 的新增内容，启动时
 | 扩展宿主 Google 联网检测 | `agentStatus.network.enabled` | `testTimeoutMs`、`updateIntervalSeconds` |
 | 远程服务器网速 | `agentStatus.networkSpeed.enabled` | `interface` |
 | Gemini 额度 | `agentStatus.gemini.enabled` | `cliPath`、`usageUpdateIntervalSeconds` |
-| Clash 节点与订阅 | `agentStatus.clash.enabled` | `configPath`、`controller`、`secret`、`installDirectory`、`group`、`testTimeoutMs`、`updateIntervalSeconds` |
+| Clash 节点与订阅 | `agentStatus.clash.enabled` | `configPath`、`controller`、`secret`、`installDirectory`、`installRepoUrl`、`group`、`testTimeoutMs`、`updateIntervalSeconds` |
 | Codex 文件链接补开 | `agentStatus.codexImageLinks.enabled` | `extensions`、`reopenTextDocuments`、`logFile` |
 
 最后一列的选项使用本行对应的设置前缀，例如 `agentStatus.network.updateIntervalSeconds`。Remote SSH、WSL 和容器中使用对应远程环境的设置与文件路径。未显式填写 Agent Center 额度设置时，会兼容读取已有的 Notifyer 旧版额度设置。
