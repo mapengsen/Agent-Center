@@ -3,19 +3,30 @@ import * as os from "node:os";
 import * as path from "node:path";
 
 export const CLASH_INSTALL_COMMAND = "agentStatus.installClash";
-export const DEFAULT_CLASH_INSTALL_REPO_URL = "https://ghfast.top/https://github.com/wnlen/clash-for-linux.git";
+export const DEFAULT_CLASH_INSTALL_REPO_URLS: readonly string[] = [
+  "https://ghproxy.net/https://github.com/wnlen/clash-for-linux.git",
+  "https://gh-proxy.com/https://github.com/wnlen/clash-for-linux.git",
+  "https://ghfast.top/https://github.com/wnlen/clash-for-linux.git",
+  "https://github.com/wnlen/clash-for-linux.git",
+];
+export const DEFAULT_CLASH_INSTALL_REPO_URL = DEFAULT_CLASH_INSTALL_REPO_URLS[0];
 export const FALLBACK_CLASH_INSTALL_REPO_URL = "https://github.com/wnlen/clash-for-linux.git";
 export const DEFAULT_CLASH_INSTALL_BRANCH = "master";
+export const DEFAULT_CLASH_CLONE_TIMEOUT_SECONDS = 45;
+export const DEFAULT_CLASH_LOW_SPEED_LIMIT = 1024;
+export const DEFAULT_CLASH_LOW_SPEED_TIME = 20;
 
 export type ClashInstallTargetState = "fresh" | "existing-repo" | "non-empty-other";
 
 export interface ClashInstallScriptOptions {
   targetDirectory: string;
   statusFile: string;
-  primaryRepoUrl: string;
-  fallbackRepoUrl?: string;
+  repoUrls: string[];
   mode: "fresh" | "existing-repo";
   branch?: string;
+  cloneTimeoutSeconds?: number;
+  lowSpeedLimit?: number;
+  lowSpeedTime?: number;
 }
 
 export interface PreparedClashInstall {
@@ -37,6 +48,14 @@ export function validateInstallRepoUrl(value: string): string {
   } catch {
     throw new Error("Clash 安装仓库地址须为有效的 HTTP/HTTPS URL。");
   }
+}
+
+export function resolveInstallRepoUrls(configuredUrl = ""): string[] {
+  const trimmed = configuredUrl.trim();
+  const candidates = trimmed
+    ? [validateInstallRepoUrl(trimmed), ...DEFAULT_CLASH_INSTALL_REPO_URLS]
+    : [...DEFAULT_CLASH_INSTALL_REPO_URLS];
+  return [...new Set(candidates)];
 }
 
 export function resolveInstallDirectory(
@@ -102,17 +121,25 @@ export function shellSingleQuote(value: string): string {
 export function buildClashInstallScript(options: ClashInstallScriptOptions): string {
   const branch = options.branch ?? DEFAULT_CLASH_INSTALL_BRANCH;
   if (!/^[A-Za-z0-9._/-]+$/.test(branch)) throw new Error("无效的 Git 分支名称。");
-  const primaryUrl = validateInstallRepoUrl(options.primaryRepoUrl);
-  const fallbackUrl = options.fallbackRepoUrl ? validateInstallRepoUrl(options.fallbackRepoUrl) : "";
+  const repoUrls = [...new Set(options.repoUrls.map((url) => validateInstallRepoUrl(url)))];
+  if (!repoUrls.length) throw new Error("至少需要一个 Clash 安装仓库地址。");
+  const cloneTimeoutSeconds = positiveInt(options.cloneTimeoutSeconds, DEFAULT_CLASH_CLONE_TIMEOUT_SECONDS, 1, 600);
+  const lowSpeedLimit = positiveInt(options.lowSpeedLimit, DEFAULT_CLASH_LOW_SPEED_LIMIT, 1, 1024 * 1024);
+  const lowSpeedTime = positiveInt(options.lowSpeedTime, DEFAULT_CLASH_LOW_SPEED_TIME, 1, 300);
+
   const lines = [
     "#!/usr/bin/env bash",
     "set -u",
     "STATUS_FILE=" + shellSingleQuote(options.statusFile),
     "TARGET_DIR=" + shellSingleQuote(options.targetDirectory),
-    "PRIMARY_URL=" + shellSingleQuote(primaryUrl),
-    "FALLBACK_URL=" + shellSingleQuote(fallbackUrl),
     "BRANCH=" + shellSingleQuote(branch),
     "MODE=" + shellSingleQuote(options.mode),
+    "CLONE_TIMEOUT_SEC=" + cloneTimeoutSeconds,
+    "LOW_SPEED_LIMIT=" + lowSpeedLimit,
+    "LOW_SPEED_TIME=" + lowSpeedTime,
+    "REPO_URLS=(",
+    ...repoUrls.map((url) => "  " + shellSingleQuote(url)),
+    ")",
     "RC=1",
     'trap \'RC=130; exit 130\' INT TERM',
     'trap \'printf "%s\\n" "$RC" > "$STATUS_FILE" 2>/dev/null || true\' EXIT',
@@ -132,16 +159,42 @@ export function buildClashInstallScript(options: ClashInstallScriptOptions): str
     '  mkdir -p "$(dirname "$TARGET_DIR")" || exit 1',
     "  CREATED_FRESH=0",
     '  [ -e "$TARGET_DIR" ] || CREATED_FRESH=1',
-    '  echo ">>> git clone --branch $BRANCH --depth 1 $PRIMARY_URL $TARGET_DIR"',
-    '  if ! git clone --branch "$BRANCH" --depth 1 "$PRIMARY_URL" "$TARGET_DIR"; then',
-    '    if [ -n "$FALLBACK_URL" ] && [ "$FALLBACK_URL" != "$PRIMARY_URL" ]; then',
-    '      if [ "$CREATED_FRESH" -eq 1 ]; then rm -rf "$TARGET_DIR"; fi',
-    '      echo "镜像克隆失败，尝试直连 GitHub 仓库..."',
-    '      echo ">>> git clone --branch $BRANCH --depth 1 $FALLBACK_URL $TARGET_DIR"',
-    '      git clone --branch "$BRANCH" --depth 1 "$FALLBACK_URL" "$TARGET_DIR" || exit 1',
+    "  CLONED=0",
+    '  TOTAL_URLS=${#REPO_URLS[@]}',
+    "  INDEX=0",
+    '  for URL in "${REPO_URLS[@]}"; do',
+    "    INDEX=$((INDEX + 1))",
+    '    echo ">>> [$INDEX/$TOTAL_URLS] git clone --branch $BRANCH --depth 1 $URL $TARGET_DIR"',
+    "    CLONE_RC=0",
+    "    if command -v timeout >/dev/null 2>&1; then",
+    '      GIT_TERMINAL_PROMPT=0 timeout "$CLONE_TIMEOUT_SEC" git -c core.autocrlf=input -c "http.lowSpeedLimit=$LOW_SPEED_LIMIT" -c "http.lowSpeedTime=$LOW_SPEED_TIME" clone --branch "$BRANCH" --depth 1 "$URL" "$TARGET_DIR" || CLONE_RC=$?',
     "    else",
-    "      exit 1",
+    '      GIT_TERMINAL_PROMPT=0 git -c core.autocrlf=input -c "http.lowSpeedLimit=$LOW_SPEED_LIMIT" -c "http.lowSpeedTime=$LOW_SPEED_TIME" clone --branch "$BRANCH" --depth 1 "$URL" "$TARGET_DIR" || CLONE_RC=$?',
     "    fi",
+    '    if [ "$CLONE_RC" -eq 0 ]; then',
+    "      CLONED=1",
+    "      break",
+    "    fi",
+    '    if [ "$CREATED_FRESH" -eq 1 ]; then',
+    '      rm -rf "$TARGET_DIR"',
+    "    else",
+    '      find "$TARGET_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>/dev/null || true',
+    "    fi",
+    '    if [ "$CLONE_RC" -eq 130 ]; then',
+    "      RC=130",
+    "      exit 130",
+    "    fi",
+    '    if [ "$INDEX" -lt "$TOTAL_URLS" ]; then',
+    '      if [ "$CLONE_RC" -eq 124 ]; then',
+    '        echo "克隆超时（>${CLONE_TIMEOUT_SEC}s），切换下一个地址..."',
+    "      else",
+    '        echo "克隆失败（退出码: $CLONE_RC），切换下一个地址..."',
+    "      fi",
+    "    fi",
+    "  done",
+    '  if [ "$CLONED" -ne 1 ]; then',
+    '    echo "错误: 所有镜像与 GitHub 地址均克隆失败，请检查网络或配置 agentStatus.clash.installRepoUrl。"',
+    "    exit 1",
     "  fi",
     "else",
     '  echo "检测到已有 clash-for-linux 目录，跳过 git clone，保留现有配置与订阅。"',
@@ -199,4 +252,8 @@ export async function readInstallExitCode(statusFile: string): Promise<number | 
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
+}
+
+function positiveInt(value: number | undefined, fallback: number, min: number, max: number): number {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(min, Math.min(max, Math.round(value))) : fallback;
 }

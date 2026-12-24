@@ -1,5 +1,12 @@
 # Changelog / 更新日志
 
+## 0.1.59 - 2026-12-24
+
+### Changed / 调整
+
+- Rotate across multiple GitHub mirrors (`ghproxy.net`, `gh-proxy.com`, `ghfast.top`) and direct GitHub when installing Clash for Linux, with per-attempt `timeout` (45s), Git low-speed abort (20s below 1 KiB/s), `GIT_TERMINAL_PROMPT=0`, and automatic cleanup of partial clones between attempts.
+- 一键安装 Clash for Linux 升级为多镜像自动轮询（`ghproxy.net` → `gh-proxy.com` → `ghfast.top` → GitHub 原地址），并增加单次 45 秒超时、Git 低速中断（低于 1 KiB/s 持续 20 秒）、禁用交互认证阻塞及失败目录自动清理，避免卡死在不可用镜像或直连上。
+
 ## 0.1.58 - 2026-12-24
 
 ### Added / 新增

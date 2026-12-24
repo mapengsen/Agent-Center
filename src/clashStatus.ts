@@ -13,9 +13,9 @@ import type { ClashWebProbe } from "./clashWebProbe";
 import { clashNodeNames, clashNodeTestContext, testClashNodes, type ClashNodeTests } from "./clashNodeTests";
 import { findBestClashNode, selectBestClashNode } from "./clashBestNode";
 import {
-  CLASH_INSTALL_COMMAND, DEFAULT_CLASH_INSTALL_REPO_URL, FALLBACK_CLASH_INSTALL_REPO_URL,
+  CLASH_INSTALL_COMMAND,
   inspectInstallTarget, isWslEnvironment, prepareClashInstallScript, readInstallExitCode,
-  resolveBashExecutable, resolveInstallDirectory, validateInstallRepoUrl,
+  resolveBashExecutable, resolveInstallDirectory, resolveInstallRepoUrls,
 } from "./clashInstall";
 import type { NetworkStatusPresentation } from "./networkStatus";
 
@@ -516,7 +516,7 @@ export class ClashStatusMonitor implements vscode.Disposable {
     const stillValid = () => !this.disposed && generation === this.generation && vscode.workspace.isTrusted;
     try {
       const settings = readSettings();
-      const primaryRepoUrl = validateInstallRepoUrl(settings.installRepoUrl ?? "");
+      const repoUrls = resolveInstallRepoUrls(settings.installRepoUrl ?? "");
       const home = os.homedir();
       const isWsl = await isWslEnvironment();
       if (!stillValid()) return;
@@ -552,11 +552,9 @@ export class ClashStatusMonitor implements vscode.Disposable {
         ], { placeHolder: "当前主机已检测到 Clash，确认新建安装？" });
         if (choice?.value !== "run" || !stillValid()) return;
       }
-      const fallbackRepoUrl = primaryRepoUrl === FALLBACK_CLASH_INSTALL_REPO_URL ? undefined : FALLBACK_CLASH_INSTALL_REPO_URL;
       const prepared = await prepareClashInstallScript({
         targetDirectory,
-        primaryRepoUrl,
-        fallbackRepoUrl,
+        repoUrls,
         mode: targetState,
       });
       if (!stillValid()) {
@@ -794,7 +792,7 @@ function readSettings(): ClashSettings {
     controller: config.get("controller", "").trim(), secret: config.get("secret", ""),
     configPath: config.get("configPath", "").trim(), group: config.get("group", "").trim(),
     installDirectory: config.get("installDirectory", "").trim(),
-    installRepoUrl: config.get("installRepoUrl", DEFAULT_CLASH_INSTALL_REPO_URL).trim(),
+    installRepoUrl: config.get("installRepoUrl", "").trim(),
     testTimeoutMs: clamp(config.get("testTimeoutMs", 8000), 1000, 30000, 8000),
     updateIntervalSeconds: clamp(config.get("updateIntervalSeconds", 300), 30, 3600, 300),
   };

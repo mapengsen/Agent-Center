@@ -1,28 +1,32 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import * as fs from "node:fs/promises";
+import * as http from "node:http";
 import * as os from "node:os";
 import * as path from "node:path";
 import * as vm from "node:vm";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { promisify } from "node:util";
 import {
   CLASH_INSTALL_COMMAND,
+  DEFAULT_CLASH_CLONE_TIMEOUT_SECONDS,
   DEFAULT_CLASH_INSTALL_REPO_URL,
+  DEFAULT_CLASH_INSTALL_REPO_URLS,
   FALLBACK_CLASH_INSTALL_REPO_URL,
   buildClashInstallScript,
   inspectInstallTarget,
   prepareClashInstallScript,
   readInstallExitCode,
   resolveInstallDirectory,
+  resolveInstallRepoUrls,
   shellSingleQuote,
   validateInstallRepoUrl,
 } from "../clashInstall";
 
 const execFileAsync = promisify(execFile);
 
-test("validates repository URLs and falls back to the ghfast mirror by default", () => {
+test("validates repository URLs and resolves deduplicated multi-mirror lists", () => {
   assert.equal(validateInstallRepoUrl(""), DEFAULT_CLASH_INSTALL_REPO_URL);
   assert.equal(validateInstallRepoUrl("  "), DEFAULT_CLASH_INSTALL_REPO_URL);
   assert.equal(
@@ -38,6 +42,16 @@ test("validates repository URLs and falls back to the ghfast mirror by default",
   ]) {
     assert.throws(() => validateInstallRepoUrl(invalid));
   }
+
+  assert.deepEqual(resolveInstallRepoUrls(""), [...DEFAULT_CLASH_INSTALL_REPO_URLS]);
+  assert.equal(resolveInstallRepoUrls("").at(-1), FALLBACK_CLASH_INSTALL_REPO_URL);
+  assert.deepEqual(
+    resolveInstallRepoUrls("https://mirror.example/https://github.com/wnlen/clash-for-linux.git"),
+    ["https://mirror.example/https://github.com/wnlen/clash-for-linux.git", ...DEFAULT_CLASH_INSTALL_REPO_URLS],
+  );
+  const reordered = resolveInstallRepoUrls("https://ghfast.top/https://github.com/wnlen/clash-for-linux.git");
+  assert.equal(reordered[0], "https://ghfast.top/https://github.com/wnlen/clash-for-linux.git");
+  assert.equal(reordered.length, DEFAULT_CLASH_INSTALL_REPO_URLS.length);
 });
 
 test("resolves Linux install directories, rejects unsafe paths and guards WSL Windows mounts", () => {
@@ -78,28 +92,29 @@ test("inspects target directories without risking unrelated files", async (t) =>
   await assert.rejects(inspectInstallTarget(plainFile), /不是目录/);
 });
 
-test("builds POSIX-safe install scripts for fresh clones and existing checkouts", async (t) => {
+test("builds POSIX-safe install scripts with multi-mirror rotation and timeout protection", async (t) => {
   assert.equal(shellSingleQuote("/tmp/it's $(id); `rm`"), "'/tmp/it'\\''s $(id); `rm`'");
   assert.throws(() => shellSingleQuote("bad\nline"));
 
   const fresh = buildClashInstallScript({
     targetDirectory: "/home/alice/my 'clash' $(id)",
     statusFile: "/tmp/agent-center/exit-code",
-    primaryRepoUrl: DEFAULT_CLASH_INSTALL_REPO_URL,
-    fallbackRepoUrl: FALLBACK_CLASH_INSTALL_REPO_URL,
+    repoUrls: [...DEFAULT_CLASH_INSTALL_REPO_URLS],
     mode: "fresh",
   });
   assert.match(fresh, /TARGET_DIR='\/home\/alice\/my '\\''clash'\\'' \$\(id\)'/);
-  assert.match(fresh, /PRIMARY_URL='https:\/\/ghfast\.top\/https:\/\/github\.com\/wnlen\/clash-for-linux\.git'/);
-  assert.match(fresh, /FALLBACK_URL='https:\/\/github\.com\/wnlen\/clash-for-linux\.git'/);
-  assert.match(fresh, /git clone --branch "\$BRANCH" --depth 1 "\$PRIMARY_URL" "\$TARGET_DIR"/);
+  assert.match(fresh, new RegExp("CLONE_TIMEOUT_SEC=" + DEFAULT_CLASH_CLONE_TIMEOUT_SECONDS));
+  assert.match(fresh, /GIT_TERMINAL_PROMPT=0 timeout "\$CLONE_TIMEOUT_SEC" git -c core\.autocrlf=input -c "http\.lowSpeedLimit=\$LOW_SPEED_LIMIT" -c "http\.lowSpeedTime=\$LOW_SPEED_TIME" clone --branch "\$BRANCH" --depth 1 "\$URL" "\$TARGET_DIR"/);
+  for (const url of DEFAULT_CLASH_INSTALL_REPO_URLS) {
+    assert.ok(fresh.includes(shellSingleQuote(url)), "Missing mirror URL: " + url);
+  }
   assert.match(fresh, /bash install\.sh/);
   assert.match(fresh, /MODE='fresh'/);
 
   const existing = buildClashInstallScript({
     targetDirectory: "/root/clash-for-linux",
     statusFile: "/tmp/agent-center/exit-code",
-    primaryRepoUrl: DEFAULT_CLASH_INSTALL_REPO_URL,
+    repoUrls: [...DEFAULT_CLASH_INSTALL_REPO_URLS],
     mode: "existing-repo",
   });
   assert.match(existing, /MODE='existing-repo'/);
@@ -108,8 +123,7 @@ test("builds POSIX-safe install scripts for fresh clones and existing checkouts"
   t.after(() => fs.rm(tempBase, { recursive: true, force: true }));
   const prepared = await prepareClashInstallScript({
     targetDirectory: "/root/clash-for-linux",
-    primaryRepoUrl: DEFAULT_CLASH_INSTALL_REPO_URL,
-    fallbackRepoUrl: FALLBACK_CLASH_INSTALL_REPO_URL,
+    repoUrls: [...DEFAULT_CLASH_INSTALL_REPO_URLS],
     mode: "fresh",
   }, tempBase);
   assert.equal(await readInstallExitCode(prepared.statusFile), undefined);
@@ -119,25 +133,104 @@ test("builds POSIX-safe install scripts for fresh clones and existing checkouts"
   assert.equal(await readInstallExitCode(prepared.statusFile), 130);
 });
 
-test("generated install script executes bash install.sh and records exit codes on Linux", { skip: process.platform === "win32" }, async (t) => {
+test("generated install script rotates past hanging and failing mirrors via timeout and runs install.sh on Linux", { skip: process.platform === "win32" }, async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "agent-center-clash-sh-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
-  const repoDir = path.join(root, "clash-for-linux");
-  await fs.mkdir(repoDir);
-  await fs.writeFile(path.join(repoDir, "install.sh"), '#!/usr/bin/env bash\necho ok > "$PWD/installed.marker"\nexit 0\n');
-  const prepared = await prepareClashInstallScript({
-    targetDirectory: repoDir,
-    primaryRepoUrl: DEFAULT_CLASH_INSTALL_REPO_URL,
-    mode: "existing-repo",
-  }, root);
-  await execFileAsync("/bin/bash", [prepared.scriptPath]);
-  assert.equal(await readInstallExitCode(prepared.statusFile), 0);
-  assert.equal((await fs.readFile(path.join(repoDir, "installed.marker"), "utf8")).trim(), "ok");
 
-  await fs.writeFile(path.join(repoDir, "install.sh"), "#!/usr/bin/env bash\nexit 7\n");
+  // Build a real dumb-HTTP bare git repository with master branch and install.sh.
+  const srcRepo = path.join(root, "src-repo");
+  const bareRepo = path.join(root, "bare-repo.git");
+  await fs.mkdir(srcRepo);
+  await fs.writeFile(path.join(srcRepo, "install.sh"), '#!/usr/bin/env bash\necho ok > "$PWD/installed.marker"\nexit 0\n');
+  await execFileAsync("git", ["init", "-b", "master"], { cwd: srcRepo });
+  await execFileAsync("git", ["config", "core.autocrlf", "false"], { cwd: srcRepo });
+  await execFileAsync("git", ["config", "user.email", "test@example.com"], { cwd: srcRepo });
+  await execFileAsync("git", ["config", "user.name", "Test"], { cwd: srcRepo });
+  await execFileAsync("git", ["add", "install.sh"], { cwd: srcRepo });
+  await execFileAsync("git", ["commit", "-m", "init"], { cwd: srcRepo });
+  await execFileAsync("git", ["clone", "--bare", srcRepo, bareRepo]);
+  const gitExecPath = (await execFileAsync("git", ["--exec-path"])).stdout.trim();
+  const httpBackend = path.join(gitExecPath, "git-http-backend");
+
+  const hits: string[] = [];
+  const server = http.createServer((req, res) => {
+    const parsed = new URL(req.url ?? "/", "http://127.0.0.1");
+    const pathname = parsed.pathname;
+    hits.push(pathname);
+    if (pathname.startsWith("/hang/")) {
+      // Never respond so `timeout` triggers exit code 124 and rotates to the next mirror.
+      return;
+    }
+    if (pathname.startsWith("/fail/")) {
+      res.writeHead(500).end("mirror error");
+      return;
+    }
+    if (pathname.startsWith("/ok/")) {
+      const child = spawn(httpBackend, [], {
+        env: {
+          ...process.env,
+          GIT_PROJECT_ROOT: root,
+          GIT_HTTP_EXPORT_ALL: "1",
+          PATH_INFO: pathname.slice("/ok".length),
+          REQUEST_METHOD: req.method ?? "GET",
+          QUERY_STRING: parsed.search.replace(/^\?/, ""),
+          CONTENT_TYPE: req.headers["content-type"] ?? "",
+        },
+      });
+      req.pipe(child.stdin);
+      const chunks: Buffer[] = [];
+      child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
+      child.on("close", () => {
+        const output = Buffer.concat(chunks);
+        const crlf = output.indexOf("\r\n\r\n");
+        const lf = output.indexOf("\n\n");
+        const sep = crlf >= 0 ? crlf : lf;
+        const headerBlock = output.subarray(0, sep).toString("utf8");
+        const body = output.subarray(sep + (crlf >= 0 ? 4 : 2));
+        let status = 200;
+        const headers: Record<string, string> = {};
+        for (const line of headerBlock.split(/\r?\n/)) {
+          const colon = line.indexOf(":");
+          if (colon < 0) continue;
+          const key = line.slice(0, colon).trim();
+          const val = line.slice(colon + 1).trim();
+          if (key.toLowerCase() === "status") status = Number(val.split(" ")[0]) || 200;
+          else headers[key] = val;
+        }
+        res.writeHead(status, headers).end(body);
+      });
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
+  const address = server.address();
+  assert.ok(address && typeof address === "object");
+  const base = "http://127.0.0.1:" + address.port;
+
+  const targetDir = path.join(root, "cloned-target");
+  const prepared = await prepareClashInstallScript({
+    targetDirectory: targetDir,
+    repoUrls: [base + "/hang/repo.git", base + "/fail/repo.git", base + "/ok/bare-repo.git"],
+    mode: "fresh",
+    cloneTimeoutSeconds: 2,
+    lowSpeedTime: 2,
+  }, root);
+  const { stdout } = await execFileAsync("/bin/bash", [prepared.scriptPath]);
+  assert.equal(await readInstallExitCode(prepared.statusFile), 0);
+  assert.match(stdout, /克隆超时.*切换下一个地址/);
+  assert.match(stdout, /克隆失败.*切换下一个地址/);
+  assert.ok(hits.some((p) => p.startsWith("/hang/")));
+  assert.ok(hits.some((p) => p.startsWith("/fail/")));
+  assert.ok(hits.some((p) => p.startsWith("/ok/")));
+  assert.equal((await fs.readFile(path.join(targetDir, "installed.marker"), "utf8")).trim(), "ok");
+
+  // Also verify non-zero install.sh exit code propagation in existing-repo mode.
+  await fs.writeFile(path.join(targetDir, "install.sh"), "#!/usr/bin/env bash\nexit 7\n");
   const failing = await prepareClashInstallScript({
-    targetDirectory: repoDir,
-    primaryRepoUrl: DEFAULT_CLASH_INSTALL_REPO_URL,
+    targetDirectory: targetDir,
+    repoUrls: [...DEFAULT_CLASH_INSTALL_REPO_URLS],
     mode: "existing-repo",
   }, root);
   await assert.rejects(execFileAsync("/bin/bash", [failing.scriptPath]));
@@ -163,7 +256,7 @@ async function installMonitorHarness(t: TestContext, platform: NodeJS.Platform) 
   let hostRefreshes = 0;
   let clashInstalled = false;
   let inspectedState: "fresh" | "existing-repo" | "non-empty-other" = "fresh";
-  let lastPrepared: { tempDirectory: string; scriptPath: string; statusFile: string; launchCommand: string; mode: string; primaryRepoUrl: string; fallbackRepoUrl?: string } | undefined;
+  let lastPrepared: { tempDirectory: string; scriptPath: string; statusFile: string; launchCommand: string; mode: string; repoUrls: string[] } | undefined;
 
   const fakeVscode = {
     StatusBarAlignment: { Right: 2 },
@@ -256,7 +349,7 @@ async function installMonitorHarness(t: TestContext, platform: NodeJS.Platform) 
           resolveBashExecutable: async () => "/bin/bash",
           prepareClashInstallScript: async (options: Parameters<typeof prepareClashInstallScript>[0]) => {
             const prepared = await prepareClashInstallScript(options, tempRoot);
-            lastPrepared = { ...prepared, mode: options.mode, primaryRepoUrl: options.primaryRepoUrl, fallbackRepoUrl: options.fallbackRepoUrl };
+            lastPrepared = { ...prepared, mode: options.mode, repoUrls: options.repoUrls };
             return prepared;
           },
         };
@@ -306,8 +399,7 @@ test("missing Clash on Linux renders a clickable install entry, completes and re
   assert.equal(h.terminals[0].sent.length, 1);
   const prepared = h.lastPrepared()!;
   assert.equal(prepared.mode, "fresh");
-  assert.equal(prepared.primaryRepoUrl, DEFAULT_CLASH_INSTALL_REPO_URL);
-  assert.equal(prepared.fallbackRepoUrl, FALLBACK_CLASH_INSTALL_REPO_URL);
+  assert.deepEqual(prepared.repoUrls, [...DEFAULT_CLASH_INSTALL_REPO_URLS]);
   assert.equal(h.monitor.getDiagnostics().installing, true);
 
   // Clicking again focuses the active terminal instead of starting a duplicate install.
@@ -326,7 +418,7 @@ test("missing Clash on Linux renders a clickable install entry, completes and re
   await assert.rejects(fs.stat(prepared.tempDirectory), { code: "ENOENT" });
 });
 
-test("handles non-empty unrelated directories, existing repos, failed exit codes, terminal close and untrusted workspaces", async (t) => {
+test("handles custom preferred mirror, non-empty unrelated directories, existing repos, failed exit codes, terminal close and untrusted workspaces", async (t) => {
   const h = await installMonitorHarness(t, "linux");
 
   h.fakeVscode.workspace.isTrusted = false;
@@ -340,12 +432,14 @@ test("handles non-empty unrelated directories, existing repos, failed exit codes
   assert.equal(h.terminals.length, 0);
   assert.ok(h.errors.some((text) => text.includes("已存在且非空")));
 
+  h.config.installRepoUrl = "https://custom.mirror.example/https://github.com/wnlen/clash-for-linux.git";
   h.setInspectedState("existing-repo");
   h.inputs.push("/opt/clash-for-linux");
   h.picks.push({ label: "run", value: "run" });
   await h.monitor.installClash();
   assert.equal(h.terminals.length, 1);
   assert.equal(h.lastPrepared()!.mode, "existing-repo");
+  assert.equal(h.lastPrepared()!.repoUrls[0], "https://custom.mirror.example/https://github.com/wnlen/clash-for-linux.git");
   const failedPrepared = h.lastPrepared()!;
   await fs.writeFile(failedPrepared.statusFile, "1\n");
   await new Promise((resolve) => setTimeout(resolve, 120));

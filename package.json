@@ -2,7 +2,7 @@
   "name": "codex-claude-agent-status",
   "displayName": "Agent Center",
   "description": "Codex, Claude and Gemini quotas, Codex provider switching, GPU/CPU and network monitoring, Google connectivity, Clash controls, file-link recovery and file watcher diagnostics.",
-  "version": "0.1.58",
+  "version": "0.1.59",
   "publisher": "pengsen",
   "license": "MIT",
   "icon": "resources/images/agent-center.png",
@@ -317,9 +317,9 @@
         },
         "agentStatus.clash.installRepoUrl": {
           "type": "string",
-          "default": "https://ghfast.top/https://github.com/wnlen/clash-for-linux.git",
+          "default": "",
           "scope": "machine-overridable",
-          "description": "一键安装 Clash for Linux 时使用的 Git 仓库地址，默认使用 ghfast.top 镜像加速；克隆失败时自动回退到 GitHub 原地址。留空恢复默认。"
+          "description": "可选：一键安装 Clash for Linux 时优先使用的自定义 Git 仓库或镜像地址。留空按顺序自动轮询内置镜像（ghproxy.net、gh-proxy.com、ghfast.top）与 GitHub 原地址，并启用单次超时和低速中断保护。"
         },
         "agentStatus.clash.group": {
           "type": "string",

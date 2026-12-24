@@ -31,7 +31,7 @@ Agent Center 将 Codex / Claude / Gemini 使用额度、Codex 服务商切换与
 | 更新当前订阅 | 重新下载当前订阅并校验、强制加载到运行中的 Clash，保留仍可用的手动节点选择；成功后立即重测 Google 联网、当前节点和全部已加载节点，不自动切换节点。失败恢复原配置，关闭时更新后仍保持关闭。 |
 | DNS 使用订阅配置 | 优先下载最新订阅 DNS，失败时使用每 5 天更新的本机缓存；移除冲突覆写并核验，保留监听、IPv6、节点与规则。提供备份、恢复原覆写和独立网页验证。支持 Linux/WSL。 |
 | 添加、切换、删除订阅 | 直接粘贴链接自动识别名称，可仅保存或立即切换，显示当前订阅，并可删除任意订阅。删除活动订阅时自动切换到下一个已启用订阅；无可用替代时停止 Clash。需要兼容的 clash-for-linux。 |
-| 一键安装 Clash for Linux | 在右下角悬浮卡片或命令面板一键克隆 [wnlen/clash-for-linux](https://github.com/wnlen/clash-for-linux)（默认走 `ghfast.top` 加速，失败回退 GitHub）并在集成终端运行 `bash install.sh`，完成后自动刷新状态；Linux 未检测到 Clash 时显示 `Clash 未安装` 入口。 |
+| 一键安装 Clash for Linux | 在右下角悬浮卡片或命令面板一键克隆 [wnlen/clash-for-linux](https://github.com/wnlen/clash-for-linux)（自动轮询 `ghproxy.net`、`gh-proxy.com`、`ghfast.top` 与 GitHub 原地址，带超时和低速中断保护）并在集成终端运行 `bash install.sh`，完成后自动刷新状态；Linux 未检测到 Clash 时显示 `Clash 未安装` 入口。 |
 | Codex 文件链接补开 | 通过 `code -r` 补开支持的绝对路径链接，默认 **30 种格式**，包含图片、PDF、SVG、Markdown、CSV、TOML 和 Office，可自定义列表；覆盖打开失败与未修改文本标签页，保留未保存修改并防止重复重开。 |
 | 远程环境、设置与诊断 | 在当前本地或远程扩展宿主运行，支持功能开关、凭据与代理配置，并查看额度、联网、Clash 和文件补开的诊断结果。 |
 
@@ -226,7 +226,7 @@ Codex 默认读取 `CODEX_HOME/auth.json` 或 `~/.codex/auth.json`，Claude 默�
 在 Linux / WSL 远程窗口中，当尚未检测到 Clash 时，状态栏会显示轻量的 **Clash 未安装**，悬停卡片可直接点击 **一键安装 Clash for Linux**；已安装 Clash 时的悬浮卡片及命令面板（**Agent Center: Install Clash for Linux**）同样提供此入口。
 
 - 默认安装目录为 `~/clash-for-linux`（回车即可确认），也可自定义其他 Linux 原生路径；WSL 环境会自动拦截 `/mnt/<盘符>` Windows 挂载目录。
-- 默认通过 `https://ghfast.top/https://github.com/wnlen/clash-for-linux.git` 执行 `git clone --branch master --depth 1` 并进入目录运行 `bash install.sh`；镜像克隆失败时自动回退至 GitHub 原地址，也可通过 `agentStatus.clash.installRepoUrl` 自定义镜像地址。
+- 默认按顺序自动轮询内置镜像（`ghproxy.net` → `gh-proxy.com` → `ghfast.top` → GitHub 原地址）执行 `git clone --branch master --depth 1`，并启用单次 45 秒超时、Git 低速中断（低于 1 KiB/s 持续 20 秒）、`GIT_TERMINAL_PROMPT=0` 与失败半成品目录自动清理；也可在 `agentStatus.clash.installRepoUrl` 中指定优先使用的自定义镜像地址。
 - 目标目录已有 `install.sh` 时，确认后会跳过克隆直接重新运行 `bash install.sh`，保留现有配置与订阅；遇到非空无关目录会拒绝覆盖。
 - 安装在 VS Code 集成终端中执行，可直接看到下载进度并在提示时输入订阅链接（直接回车可稍后通过“添加订阅”配置）。安装成功退出后，插件会自动刷新 Clash 与 Google 联网状态。
 
