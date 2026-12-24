@@ -1,5 +1,12 @@
 # Changelog / 更新日志
 
+## 0.1.60 - 2026-12-24
+
+### Changed / 调整
+
+- Download and extract the `master.tar.gz` archive across `gh-proxy.org`, `hk.gh-proxy.com`, `gh-proxy.com`, `ghproxy.net`, `ghfast.top`, and GitHub before falling back to `git clone`, avoiding shared-mirror `git-upload-pack` rate limits (403/429) and 8–20 KB/s throttling on the ~18 MiB repository. Also provide `CLASH_GH_PROXY_POOL` to `install.sh` so Mihomo, `yq`, `subconverter`, and GeoIP assets download reliably.
+- 一键安装 Clash for Linux 优先通过多镜像（`gh-proxy.org`、`hk.gh-proxy.com`、`gh-proxy.com`、`ghproxy.net`、`ghfast.top` 与 GitHub）下载并解压静态 `master.tar.gz` 源码包，失败再回退 `git clone` 轮询，避开共享镜像 `git clone` 接口的 403/429 限流和十几 KB/s 限速；同时向 `install.sh` 注入增强 `CLASH_GH_PROXY_POOL` 镜像池，加速内核与依赖下载。
+
 ## 0.1.59 - 2026-12-24
 
 ### Changed / 调整

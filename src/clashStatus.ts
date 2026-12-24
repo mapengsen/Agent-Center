@@ -15,7 +15,7 @@ import { findBestClashNode, selectBestClashNode } from "./clashBestNode";
 import {
   CLASH_INSTALL_COMMAND,
   inspectInstallTarget, isWslEnvironment, prepareClashInstallScript, readInstallExitCode,
-  resolveBashExecutable, resolveInstallDirectory, resolveInstallRepoUrls,
+  resolveBashExecutable, resolveInstallDirectory, resolveInstallSources,
 } from "./clashInstall";
 import type { NetworkStatusPresentation } from "./networkStatus";
 
@@ -516,7 +516,7 @@ export class ClashStatusMonitor implements vscode.Disposable {
     const stillValid = () => !this.disposed && generation === this.generation && vscode.workspace.isTrusted;
     try {
       const settings = readSettings();
-      const repoUrls = resolveInstallRepoUrls(settings.installRepoUrl ?? "");
+      const sources = resolveInstallSources(settings.installRepoUrl ?? "");
       const home = os.homedir();
       const isWsl = await isWslEnvironment();
       if (!stillValid()) return;
@@ -554,7 +554,9 @@ export class ClashStatusMonitor implements vscode.Disposable {
       }
       const prepared = await prepareClashInstallScript({
         targetDirectory,
-        repoUrls,
+        repoUrls: sources.repoUrls,
+        archiveUrls: sources.archiveUrls,
+        preferCustomGitFirst: sources.preferCustomGitFirst,
         mode: targetState,
       });
       if (!stillValid()) {

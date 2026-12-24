@@ -11,22 +11,26 @@ import { promisify } from "node:util";
 import {
   CLASH_INSTALL_COMMAND,
   DEFAULT_CLASH_CLONE_TIMEOUT_SECONDS,
+  DEFAULT_CLASH_GH_PROXY_POOL,
+  DEFAULT_CLASH_INSTALL_ARCHIVE_URLS,
   DEFAULT_CLASH_INSTALL_REPO_URL,
   DEFAULT_CLASH_INSTALL_REPO_URLS,
   FALLBACK_CLASH_INSTALL_REPO_URL,
   buildClashInstallScript,
   inspectInstallTarget,
+  isArchiveUrl,
   prepareClashInstallScript,
   readInstallExitCode,
   resolveInstallDirectory,
   resolveInstallRepoUrls,
+  resolveInstallSources,
   shellSingleQuote,
   validateInstallRepoUrl,
 } from "../clashInstall";
 
 const execFileAsync = promisify(execFile);
 
-test("validates repository URLs and resolves deduplicated multi-mirror lists", () => {
+test("validates repository URLs and resolves archive + git multi-mirror lists", () => {
   assert.equal(validateInstallRepoUrl(""), DEFAULT_CLASH_INSTALL_REPO_URL);
   assert.equal(validateInstallRepoUrl("  "), DEFAULT_CLASH_INSTALL_REPO_URL);
   assert.equal(
@@ -43,12 +47,23 @@ test("validates repository URLs and resolves deduplicated multi-mirror lists", (
     assert.throws(() => validateInstallRepoUrl(invalid));
   }
 
-  assert.deepEqual(resolveInstallRepoUrls(""), [...DEFAULT_CLASH_INSTALL_REPO_URLS]);
+  assert.equal(isArchiveUrl("https://hk.gh-proxy.com/https://github.com/wnlen/clash-for-linux/archive/refs/heads/master.tar.gz"), true);
+  assert.equal(isArchiveUrl("https://github.com/wnlen/clash-for-linux.git"), false);
+
+  const defaults = resolveInstallSources("");
+  assert.deepEqual(defaults.archiveUrls, [...DEFAULT_CLASH_INSTALL_ARCHIVE_URLS]);
+  assert.deepEqual(defaults.repoUrls, [...DEFAULT_CLASH_INSTALL_REPO_URLS]);
+  assert.equal(defaults.preferCustomGitFirst, false);
   assert.equal(resolveInstallRepoUrls("").at(-1), FALLBACK_CLASH_INSTALL_REPO_URL);
-  assert.deepEqual(
-    resolveInstallRepoUrls("https://mirror.example/https://github.com/wnlen/clash-for-linux.git"),
-    ["https://mirror.example/https://github.com/wnlen/clash-for-linux.git", ...DEFAULT_CLASH_INSTALL_REPO_URLS],
-  );
+
+  const customGit = resolveInstallSources("https://mirror.example/https://github.com/wnlen/clash-for-linux.git");
+  assert.equal(customGit.preferCustomGitFirst, true);
+  assert.equal(customGit.repoUrls[0], "https://mirror.example/https://github.com/wnlen/clash-for-linux.git");
+
+  const customArchive = resolveInstallSources("https://mirror.example/clash-for-linux-master.tar.gz");
+  assert.equal(customArchive.preferCustomGitFirst, false);
+  assert.equal(customArchive.archiveUrls[0], "https://mirror.example/clash-for-linux-master.tar.gz");
+
   const reordered = resolveInstallRepoUrls("https://ghfast.top/https://github.com/wnlen/clash-for-linux.git");
   assert.equal(reordered[0], "https://ghfast.top/https://github.com/wnlen/clash-for-linux.git");
   assert.equal(reordered.length, DEFAULT_CLASH_INSTALL_REPO_URLS.length);
@@ -92,7 +107,7 @@ test("inspects target directories without risking unrelated files", async (t) =>
   await assert.rejects(inspectInstallTarget(plainFile), /不是目录/);
 });
 
-test("builds POSIX-safe install scripts with multi-mirror rotation and timeout protection", async (t) => {
+test("builds POSIX-safe install scripts with fast tarball pool, git fallback and CLASH_GH_PROXY_POOL", async (t) => {
   assert.equal(shellSingleQuote("/tmp/it's $(id); `rm`"), "'/tmp/it'\\''s $(id); `rm`'");
   assert.throws(() => shellSingleQuote("bad\nline"));
 
@@ -100,13 +115,21 @@ test("builds POSIX-safe install scripts with multi-mirror rotation and timeout p
     targetDirectory: "/home/alice/my 'clash' $(id)",
     statusFile: "/tmp/agent-center/exit-code",
     repoUrls: [...DEFAULT_CLASH_INSTALL_REPO_URLS],
+    archiveUrls: [...DEFAULT_CLASH_INSTALL_ARCHIVE_URLS],
     mode: "fresh",
   });
   assert.match(fresh, /TARGET_DIR='\/home\/alice\/my '\\''clash'\\'' \$\(id\)'/);
   assert.match(fresh, new RegExp("CLONE_TIMEOUT_SEC=" + DEFAULT_CLASH_CLONE_TIMEOUT_SECONDS));
-  assert.match(fresh, /GIT_TERMINAL_PROMPT=0 timeout "\$CLONE_TIMEOUT_SEC" git -c core\.autocrlf=input -c "http\.lowSpeedLimit=\$LOW_SPEED_LIMIT" -c "http\.lowSpeedTime=\$LOW_SPEED_TIME" clone --branch "\$BRANCH" --depth 1 "\$URL" "\$TARGET_DIR"/);
+  assert.match(fresh, /GIT_TERMINAL_PROMPT=0 timeout "\$CLONE_TIMEOUT_SEC" git -c core\.autocrlf=input -c "http\.lowSpeedLimit=\$LOW_SPEED_LIMIT" -c "http\.lowSpeedTime=\$LOW_SPEED_TIME" clone --branch "\$BRANCH" --depth 1 "\$url" "\$TARGET_DIR"/);
+  assert.match(fresh, /export CLASH_GH_PROXY_POOL=/);
+  for (const url of DEFAULT_CLASH_INSTALL_ARCHIVE_URLS) {
+    assert.ok(fresh.includes(shellSingleQuote(url)), "Missing archive URL: " + url);
+  }
   for (const url of DEFAULT_CLASH_INSTALL_REPO_URLS) {
     assert.ok(fresh.includes(shellSingleQuote(url)), "Missing mirror URL: " + url);
+  }
+  for (const entry of DEFAULT_CLASH_GH_PROXY_POOL) {
+    assert.ok(fresh.includes(shellSingleQuote(entry)), "Missing proxy pool entry: " + entry);
   }
   assert.match(fresh, /bash install\.sh/);
   assert.match(fresh, /MODE='fresh'/);
@@ -124,6 +147,7 @@ test("builds POSIX-safe install scripts with multi-mirror rotation and timeout p
   const prepared = await prepareClashInstallScript({
     targetDirectory: "/root/clash-for-linux",
     repoUrls: [...DEFAULT_CLASH_INSTALL_REPO_URLS],
+    archiveUrls: [...DEFAULT_CLASH_INSTALL_ARCHIVE_URLS],
     mode: "fresh",
   }, tempBase);
   assert.equal(await readInstallExitCode(prepared.statusFile), undefined);
@@ -133,15 +157,21 @@ test("builds POSIX-safe install scripts with multi-mirror rotation and timeout p
   assert.equal(await readInstallExitCode(prepared.statusFile), 130);
 });
 
-test("generated install script rotates past hanging and failing mirrors via timeout and runs install.sh on Linux", { skip: process.platform === "win32" }, async (t) => {
+test("generated install script succeeds via fast tarball rotation, falls back to git clone rotation and exports CLASH_GH_PROXY_POOL on Linux", { skip: process.platform === "win32" }, async (t) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "agent-center-clash-sh-"));
   t.after(() => fs.rm(root, { recursive: true, force: true }));
 
-  // Build a real dumb-HTTP bare git repository with master branch and install.sh.
+  // Build both a valid tar.gz archive and a bare Smart-HTTP git repository.
+  const pkgRoot = path.join(root, "clash-for-linux-master");
+  const archiveFile = path.join(root, "master.tar.gz");
+  await fs.mkdir(pkgRoot);
+  await fs.writeFile(path.join(pkgRoot, "install.sh"), '#!/usr/bin/env bash\nprintf "%s" "$CLASH_GH_PROXY_POOL" > "$PWD/pool.marker"\necho ok > "$PWD/installed.marker"\nexit 0\n');
+  await execFileAsync("tar", ["-czf", archiveFile, "-C", root, "clash-for-linux-master"]);
+
   const srcRepo = path.join(root, "src-repo");
   const bareRepo = path.join(root, "bare-repo.git");
   await fs.mkdir(srcRepo);
-  await fs.writeFile(path.join(srcRepo, "install.sh"), '#!/usr/bin/env bash\necho ok > "$PWD/installed.marker"\nexit 0\n');
+  await fs.copyFile(path.join(pkgRoot, "install.sh"), path.join(srcRepo, "install.sh"));
   await execFileAsync("git", ["init", "-b", "master"], { cwd: srcRepo });
   await execFileAsync("git", ["config", "core.autocrlf", "false"], { cwd: srcRepo });
   await execFileAsync("git", ["config", "user.email", "test@example.com"], { cwd: srcRepo });
@@ -153,16 +183,17 @@ test("generated install script rotates past hanging and failing mirrors via time
   const httpBackend = path.join(gitExecPath, "git-http-backend");
 
   const hits: string[] = [];
-  const server = http.createServer((req, res) => {
+  const server = http.createServer(async (req, res) => {
     const parsed = new URL(req.url ?? "/", "http://127.0.0.1");
     const pathname = parsed.pathname;
     hits.push(pathname);
-    if (pathname.startsWith("/hang/")) {
-      // Never respond so `timeout` triggers exit code 124 and rotates to the next mirror.
-      return;
-    }
+    if (pathname.startsWith("/hang/")) return;
     if (pathname.startsWith("/fail/")) {
       res.writeHead(500).end("mirror error");
+      return;
+    }
+    if (pathname === "/archive-ok/master.tar.gz") {
+      res.writeHead(200, { "Content-Type": "application/gzip" }).end(await fs.readFile(archiveFile));
       return;
     }
     if (pathname.startsWith("/ok/")) {
@@ -209,27 +240,43 @@ test("generated install script rotates past hanging and failing mirrors via time
   assert.ok(address && typeof address === "object");
   const base = "http://127.0.0.1:" + address.port;
 
-  const targetDir = path.join(root, "cloned-target");
-  const prepared = await prepareClashInstallScript({
-    targetDirectory: targetDir,
+  // Case 1: Primary fast tarball path rotates past a 500 mirror to a working tar.gz and skips git clone!
+  const archiveTarget = path.join(root, "archive-target");
+  const archivePrepared = await prepareClashInstallScript({
+    targetDirectory: archiveTarget,
+    archiveUrls: [base + "/fail/master.tar.gz", base + "/archive-ok/master.tar.gz"],
+    repoUrls: [base + "/fail/never-hit.git"],
+    mode: "fresh",
+    archiveTimeoutSeconds: 4,
+    lowSpeedTime: 2,
+  }, root);
+  await execFileAsync("/bin/bash", [archivePrepared.scriptPath]);
+  assert.equal(await readInstallExitCode(archivePrepared.statusFile), 0);
+  assert.equal((await fs.readFile(path.join(archiveTarget, "installed.marker"), "utf8")).trim(), "ok");
+  assert.match(await fs.readFile(path.join(archiveTarget, "pool.marker"), "utf8"), /hk\.gh-proxy\.com/);
+  assert.equal(hits.some((p) => p.includes("never-hit")), false);
+
+  // Case 2: All archive URLs fail, falling back cleanly to git clone rotation with timeout!
+  const gitTarget = path.join(root, "cloned-target");
+  const gitPrepared = await prepareClashInstallScript({
+    targetDirectory: gitTarget,
+    archiveUrls: [base + "/fail/master.tar.gz"],
     repoUrls: [base + "/hang/repo.git", base + "/fail/repo.git", base + "/ok/bare-repo.git"],
     mode: "fresh",
+    archiveTimeoutSeconds: 2,
     cloneTimeoutSeconds: 2,
     lowSpeedTime: 2,
   }, root);
-  const { stdout } = await execFileAsync("/bin/bash", [prepared.scriptPath]);
-  assert.equal(await readInstallExitCode(prepared.statusFile), 0);
+  const { stdout } = await execFileAsync("/bin/bash", [gitPrepared.scriptPath]);
+  assert.equal(await readInstallExitCode(gitPrepared.statusFile), 0);
   assert.match(stdout, /克隆超时.*切换下一个地址/);
   assert.match(stdout, /克隆失败.*切换下一个地址/);
-  assert.ok(hits.some((p) => p.startsWith("/hang/")));
-  assert.ok(hits.some((p) => p.startsWith("/fail/")));
-  assert.ok(hits.some((p) => p.startsWith("/ok/")));
-  assert.equal((await fs.readFile(path.join(targetDir, "installed.marker"), "utf8")).trim(), "ok");
+  assert.equal((await fs.readFile(path.join(gitTarget, "installed.marker"), "utf8")).trim(), "ok");
 
-  // Also verify non-zero install.sh exit code propagation in existing-repo mode.
-  await fs.writeFile(path.join(targetDir, "install.sh"), "#!/usr/bin/env bash\nexit 7\n");
+  // Case 3: Non-zero install.sh exit code propagation in existing-repo mode.
+  await fs.writeFile(path.join(gitTarget, "install.sh"), "#!/usr/bin/env bash\nexit 7\n");
   const failing = await prepareClashInstallScript({
-    targetDirectory: targetDir,
+    targetDirectory: gitTarget,
     repoUrls: [...DEFAULT_CLASH_INSTALL_REPO_URLS],
     mode: "existing-repo",
   }, root);
@@ -256,7 +303,10 @@ async function installMonitorHarness(t: TestContext, platform: NodeJS.Platform) 
   let hostRefreshes = 0;
   let clashInstalled = false;
   let inspectedState: "fresh" | "existing-repo" | "non-empty-other" = "fresh";
-  let lastPrepared: { tempDirectory: string; scriptPath: string; statusFile: string; launchCommand: string; mode: string; repoUrls: string[] } | undefined;
+  let lastPrepared: {
+    tempDirectory: string; scriptPath: string; statusFile: string; launchCommand: string;
+    mode: string; repoUrls: string[]; archiveUrls?: string[]; preferCustomGitFirst?: boolean;
+  } | undefined;
 
   const fakeVscode = {
     StatusBarAlignment: { Right: 2 },
@@ -349,7 +399,13 @@ async function installMonitorHarness(t: TestContext, platform: NodeJS.Platform) 
           resolveBashExecutable: async () => "/bin/bash",
           prepareClashInstallScript: async (options: Parameters<typeof prepareClashInstallScript>[0]) => {
             const prepared = await prepareClashInstallScript(options, tempRoot);
-            lastPrepared = { ...prepared, mode: options.mode, repoUrls: options.repoUrls };
+            lastPrepared = {
+              ...prepared,
+              mode: options.mode,
+              repoUrls: options.repoUrls,
+              archiveUrls: options.archiveUrls,
+              preferCustomGitFirst: options.preferCustomGitFirst,
+            };
             return prepared;
           },
         };
@@ -399,7 +455,9 @@ test("missing Clash on Linux renders a clickable install entry, completes and re
   assert.equal(h.terminals[0].sent.length, 1);
   const prepared = h.lastPrepared()!;
   assert.equal(prepared.mode, "fresh");
+  assert.deepEqual(prepared.archiveUrls, [...DEFAULT_CLASH_INSTALL_ARCHIVE_URLS]);
   assert.deepEqual(prepared.repoUrls, [...DEFAULT_CLASH_INSTALL_REPO_URLS]);
+  assert.equal(prepared.preferCustomGitFirst, false);
   assert.equal(h.monitor.getDiagnostics().installing, true);
 
   // Clicking again focuses the active terminal instead of starting a duplicate install.
@@ -440,6 +498,7 @@ test("handles custom preferred mirror, non-empty unrelated directories, existing
   assert.equal(h.terminals.length, 1);
   assert.equal(h.lastPrepared()!.mode, "existing-repo");
   assert.equal(h.lastPrepared()!.repoUrls[0], "https://custom.mirror.example/https://github.com/wnlen/clash-for-linux.git");
+  assert.equal(h.lastPrepared()!.preferCustomGitFirst, true);
   const failedPrepared = h.lastPrepared()!;
   await fs.writeFile(failedPrepared.statusFile, "1\n");
   await new Promise((resolve) => setTimeout(resolve, 120));

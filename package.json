@@ -2,7 +2,7 @@
   "name": "codex-claude-agent-status",
   "displayName": "Agent Center",
   "description": "Codex, Claude and Gemini quotas, Codex provider switching, GPU/CPU and network monitoring, Google connectivity, Clash controls, file-link recovery and file watcher diagnostics.",
-  "version": "0.1.59",
+  "version": "0.1.60",
   "publisher": "pengsen",
   "license": "MIT",
   "icon": "resources/images/agent-center.png",
@@ -319,7 +319,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "description": "可选：一键安装 Clash for Linux 时优先使用的自定义 Git 仓库或镜像地址。留空按顺序自动轮询内置镜像（ghproxy.net、gh-proxy.com、ghfast.top）与 GitHub 原地址，并启用单次超时和低速中断保护。"
+          "description": "可选：一键安装 Clash for Linux 时优先使用的自定义源码包（.tar.gz）或 Git 仓库镜像地址。留空优先轮询多镜像下载静态源码包（避开共享镜像 git-upload-pack 403/429 限流与限速），失败再轮询 git clone，并为 install.sh 注入增强镜像池与超时保护。"
         },
         "agentStatus.clash.group": {
           "type": "string",
