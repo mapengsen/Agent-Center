@@ -8,6 +8,12 @@ import type { RemoteGpuReader, GpuServerProbe } from "./gpuSsh";
 import { formatNetworkRate, networkRatesBetween, readNetworkSample, type NetworkRates, type NetworkSample } from "./networkSpeed";
 
 const INTERVAL_MS = 2000;
+// VS Code measures HoverWidget._x before ContextView resets left=0 on the async
+// .code-hover-contents pass. Keep every wrappable row narrower than the 500px
+// initial hover cap so unwrapping at left=0 never overflows _x and flips left.
+const SERVER_ROW_MAX_UNITS = 67;
+const HOVER_PROSE_MAX_UNITS = 64;
+const HOVER_CODE_HEADER_MAX_UNITS = 58;
 
 export class GpuStatusMonitor implements vscode.Disposable {
   private readonly bar: vscode.StatusBarItem;
@@ -244,17 +250,23 @@ export class GpuStatusMonitor implements vscode.Disposable {
     if (this.catalog) {
       const button = (id: string, name: string, unreachable = false) => {
         const status = unreachable ? '<span style="color:#f14c4c;">(不能连接)</span>' : "";
+        const selected = (this.selected?.id ?? "local") === id;
         // Keep only the fixed failure marker as HTML; escape server names and
         // encode the opaque ID so the whole label remains a safe retry link.
         const label = "[\\[ " + escapeMarkdown(name) + status + " \\]](command:agentStatus.selectGpuServer?" +
           encodeURIComponent(JSON.stringify([id])) + ")";
-        return (this.selected?.id ?? "local") === id ? "**✓ " + label + "**" : label;
+        const visible = (selected ? "✓ " : "") + "[ " + name + (unreachable ? "(不能连接)" : "") + " ]";
+        return { markdown: selected ? "**✓ " + label + "**" : label, units: hoverDisplayUnits(visible) };
       };
-      lines.push([button("local", "当前机器"), ...this.catalog.servers.map(server =>
-        button(server.id, server.name, this.connections.get(server.id)?.ok === false)),
-        commandLink("重读服务器列表", "agentStatus.reloadGpuServers")].join("　"));
+      lines.push(formatServerRows([
+        button("local", "当前机器"),
+        ...this.catalog.servers.map(server => button(server.id, server.name, this.connections.get(server.id)?.ok === false)),
+        { markdown: commandLink("重读服务器列表", "agentStatus.reloadGpuServers"), units: hoverDisplayUnits("重读服务器列表") },
+      ]));
     }
-    if (this.catalog?.detail) lines.push(escapeMarkdown(this.catalog.detail));
+    if (this.catalog?.detail) {
+      lines.push(wrapHoverLines(this.catalog.detail).map(escapeMarkdown).join("<br>"));
+    }
     const cpu = this.cpu;
     const rates = this.networkRates;
     const speed = this.networkDevice() === undefined ? "" : "　<code>" + (rates
@@ -265,12 +277,14 @@ export class GpuStatusMonitor implements vscode.Disposable {
         "<pre><code>约 " + cpu.coresUsed!.toFixed(2) + " 个满载逻辑核心 / " + cpu.logicalCores + " 个逻辑核心 · 全机 " + cpu.machinePercent!.toFixed(1) + "%</code></pre>");
     } else {
       const label = cpu ? "CPU 暂不可用" : "CPU 采样中…";
-      lines.push(speed ? "<h3><code>" + label + "</code>" + speed + "</h3>" : "```text\n" + label + "\n```");
+      lines.push("<h3><code>" + label + "</code>" + speed + "</h3>");
     }
     if (!this.watching) lines.push("监控已暂停，保留最后一次结果。");
     lines.push((this.watching ? commandLink("暂停监控", "agentStatus.pauseGpuMonitor") : commandLink("继续 / 重试", "agentStatus.showGpuMonitor")) + " · " +
       commandLink("刷新一次", "agentStatus.refreshGpuMonitor") + " · " + commandLink("设置", "agentStatus.openSettings"));
-    if (this.result && !this.result.ok) lines.push("**" + escapeMarkdown(this.result.detail) + "**");
+    if (this.result && !this.result.ok) {
+      lines.push(wrapHoverLines(this.result.detail).map(line => "**" + escapeMarkdown(line) + "**").join("<br>"));
+    }
     if (this.result?.output) {
       // Tokenize only nvidia-smi's first line (normally its timestamp) to activate
       // VS Code's wider native hover. Keep CPU details and GPU columns at the
@@ -278,9 +292,10 @@ export class GpuStatusMonitor implements vscode.Disposable {
       const text = this.result.output.slice(0, 64000);
       const newline = text.indexOf("\n");
       const firstLine = newline < 0 ? text : text.slice(0, newline);
+      const header = wrapHoverLines(firstLine, HOVER_CODE_HEADER_MAX_UNITS).join("\n");
       // Use a fence longer than any sampled backtick run so output stays text.
       const fence = "`".repeat(Math.max(3, ...[...firstLine.matchAll(/`+/g)].map(match => match[0].length + 1)));
-      lines.push(fence + "text\n" + firstLine + "\n" + fence);
+      lines.push(fence + "text\n" + header + "\n" + fence);
       const escaped = (newline < 0 ? "" : text.slice(newline + 1)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
         .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
       if (escaped) lines.push("<pre><code>" + escaped + "</code></pre>");
@@ -293,6 +308,80 @@ export class GpuStatusMonitor implements vscode.Disposable {
     this.bar.tooltip = tooltip;
     this.bar.show();
   }
+}
+
+function hoverDisplayUnits(text: string): number {
+  let width = 0;
+  for (const ch of text) {
+    const code = ch.codePointAt(0) ?? 0;
+    width += code > 0x7f ? 2 : /[WM@%GDOQHNUAw]/.test(ch) ? 1.6 : 1.15;
+  }
+  return width;
+}
+
+function wrapHoverLines(text: string, maxUnits = HOVER_PROSE_MAX_UNITS): string[] {
+  const out: string[] = [];
+  for (const rawLine of text.split("\n")) {
+    if (hoverDisplayUnits(rawLine) <= maxUnits) {
+      out.push(rawLine);
+      continue;
+    }
+    const tokens = rawLine.match(/\S+\s*|\s+/g) ?? [rawLine];
+    let current = "";
+    let currentUnits = 0;
+    const pushChunked = (token: string) => {
+      let buf = "";
+      let bufUnits = 0;
+      for (const ch of token) {
+        const w = hoverDisplayUnits(ch);
+        if (buf && bufUnits + w > maxUnits) {
+          out.push(buf.trimEnd());
+          buf = ch;
+          bufUnits = w;
+        } else {
+          buf += ch;
+          bufUnits += w;
+        }
+      }
+      current = buf;
+      currentUnits = bufUnits;
+    };
+    for (const token of tokens) {
+      const units = hoverDisplayUnits(token);
+      if (current && currentUnits + units > maxUnits) {
+        out.push(current.trimEnd());
+        const trimmed = token.trimStart();
+        if (hoverDisplayUnits(trimmed) > maxUnits) pushChunked(trimmed);
+        else { current = trimmed; currentUnits = hoverDisplayUnits(trimmed); }
+      } else if (!current && units > maxUnits) {
+        pushChunked(token);
+      } else {
+        current += token;
+        currentUnits += units;
+      }
+    }
+    if (current) out.push(current.trimEnd());
+  }
+  return out;
+}
+
+function formatServerRows(items: ReadonlyArray<{ markdown: string; units: number }>): string {
+  const rows: string[] = [];
+  let row: string[] = [];
+  let rowUnits = 0;
+  for (const item of items) {
+    const sepUnits = row.length ? 2 : 0;
+    if (row.length && rowUnits + sepUnits + item.units > SERVER_ROW_MAX_UNITS) {
+      rows.push(row.join("　"));
+      row = [item.markdown];
+      rowUnits = item.units;
+    } else {
+      row.push(item.markdown);
+      rowUnits += sepUnits + item.units;
+    }
+  }
+  if (row.length) rows.push(row.join("　"));
+  return rows.join("<br>");
 }
 
 function enabled(): boolean { return vscode.workspace.getConfiguration("agentStatus.gpu").get<boolean>("enabled", true); }

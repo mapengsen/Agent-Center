@@ -1,5 +1,12 @@
 # Changelog / 更新日志
 
+## 0.1.61 - 2026-12-25
+
+### Fixed / 修复
+
+- Wrap multi-server selector rows and long status/header lines in the GPU status-bar hover so VS Code's two-pass `.code-hover-contents` layout never overflows the right-aligned anchor and flips the floating card far to the left.
+- 修复右下角 GPU 悬浮窗在配置多台服务器或出现长状态行时向左大幅偏移的问题：对服务器按钮行与长文本按宽度稳定分行，避免 VS Code 宽代码浮窗二次布局时超出右对齐锚点并触发水平翻转，使浮窗始终在右下角 GPU 按钮正上方右对齐显示。
+
 ## 0.1.60 - 2026-12-24
 
 ### Changed / 调整

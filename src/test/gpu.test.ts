@@ -384,3 +384,45 @@ test("login checks are limited to two at a time; an older failure cannot overrid
   h.monitor.dispose();
   assert.equal(h.monitor.getDiagnostics().watching, false);
 });
+
+test("many server buttons and long status lines wrap deterministically so right-aligned hovers never flip left", async t => {
+  const h = await monitorHarness(t, true);
+  h.servers.splice(0, h.servers.length,
+    ...["L20-1-7", "L20-2-4", "zxx-4090-1", "zxx-4090-2", "zxx-4090-3", "pro6000D"].map((name, idx) => ({
+      id: "srv" + idx, name, host: "test-host", port: 2200 + idx, username: "root", password: "private-server-password",
+    })));
+  h.catalog.detail = "可用服务器.md 中有 2 行未能识别为有效的 SSH 登录配置，请检查主机地址与端口格式是否正确，已加载其余可用服务器列表。";
+  h.monitor.start();
+  // Before nvidia-smi finishes, CPU placeholder uses compact <h3><code> without an early fenced block.
+  assert.doesNotMatch(h.tooltip(), /```text/);
+  await flush();
+  h.monitor.selectServer("srv2");
+  await flush();
+  const tip = h.tooltip();
+  const firstParagraph = tip.split("\n\n")[0];
+  const serverRows = firstParagraph.split("<br>");
+  assert.ok(serverRows.length >= 2, "6+ servers plus 当前机器 and 重读服务器列表 must split across rows");
+  for (const name of ["当前机器", "L20\\-1\\-7", "L20\\-2\\-4", "zxx\\-4090\\-1", "zxx\\-4090\\-2", "zxx\\-4090\\-3", "pro6000D", "重读服务器列表"]) {
+    assert.ok(firstParagraph.includes(name), "missing server item " + name);
+  }
+  assert.match(tip.split("\n\n")[1], /<br>/, "long catalog detail wraps deterministically");
+  assert.doesNotMatch(tip, /private-server-password|test-host/);
+
+  // Long single-line driver failures wrap inside the tokenized header so pre-wrap cannot unwrap wider at left=0.
+  h.setRemoteProbe(async () => ({
+    gpu: {
+      ok: false,
+      detail: "无法连接远程服务器 zxx-4090-1：SSH 握手或密钥认证失败，请检查 ~/.ssh 配置、网络连通性以及可用服务器.md 中的端口与密码。",
+      output: "NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver. Make sure that the latest NVIDIA driver is installed and running.",
+    },
+    cpu: { state: "unavailable", logicalCores: 0 },
+  }));
+  await h.monitor.refresh();
+  const errorTip = h.tooltip();
+  const fenceMatch = errorTip.match(/```text\n([\s\S]*?)\n```/);
+  assert.ok(fenceMatch, "expected tokenized header block");
+  const headerLines = fenceMatch[1].split("\n");
+  assert.ok(headerLines.length >= 2 && headerLines.every(line => line.length <= 58));
+  assert.match(errorTip, /\*\*无法连接远程服务器.*?\*\*<br>\*\*/);
+});
+
