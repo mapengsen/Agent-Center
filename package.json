@@ -2,7 +2,7 @@
   "name": "codex-claude-agent-status",
   "displayName": "Agent Center",
   "description": "Codex, Claude and Gemini quotas, Codex provider switching, GPU/CPU and network monitoring, Google connectivity, Clash controls, file-link recovery and file watcher diagnostics.",
-  "version": "0.1.61",
+  "version": "0.1.62",
   "publisher": "pengsen",
   "license": "MIT",
   "icon": "resources/images/agent-center.png",
@@ -56,6 +56,14 @@
       {
         "command": "agentStatus.toggleGitScan",
         "title": "Agent Center: 添加或移除 Git 仓库扫描配置"
+      },
+      {
+        "command": "agentStatus.toggleNotifications",
+        "title": "Agent Center: 开启或关闭所有通知弹窗"
+      },
+      {
+        "command": "agentStatus.clearAllNotifications",
+        "title": "Agent Center: 清空所有通知"
       },
       {
         "command": "agentStatus.configureRemoteHeap",
@@ -181,6 +189,16 @@
           "type": "boolean",
           "default": true,
           "description": "打开受信任的文件夹时，在 .vscode/settings.json 中补齐缺失的 Git 仓库扫描配置。扫描深度为 3，跳过 node_modules、outputs、data 和 analysis_results。点击状态栏的“Git 扫描”移除或重新添加。关闭此功能会隐藏按钮并停止自动添加，已有配置保留。"
+        },
+        "agentStatus.notifications.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "在右下角状态栏显示“通知 / 通知已关”开关按钮。关闭此设置会隐藏该按钮并停止自动隐藏通知弹窗。"
+        },
+        "agentStatus.notifications.muted": {
+          "type": "boolean",
+          "default": false,
+          "description": "关闭所有 VS Code 通知弹窗（包括报错、警告与提示弹窗）。默认 false（开启通知）；点击右下角通知按钮切换后会自动保存并记住你的选择。"
         },
         "agentStatus.fileWatcher.enabled": {
           "type": "boolean",
@@ -448,7 +466,7 @@
   },
   "scripts": {
     "compile": "tsc -p ./",
-    "test:unit": "npm run compile && node --test out/test/core.test.js out/test/geminiQuota.test.js out/test/codexImageLinks.test.js out/test/codeCli.test.js out/test/textEditorLinks.test.js out/test/clash.test.js out/test/clashDiscovery.test.js out/test/clashSubscriptions.test.js out/test/clashControl.test.js out/test/clashInstall.test.js out/test/network.test.js out/test/networkSpeed.test.js out/test/codexProvider.test.js out/test/clashDns.test.js out/test/clashNodeTests.test.js out/test/clashBestNode.test.js out/test/gpu.test.js out/test/cpu.test.js out/test/gpuServers.test.js out/test/gpuServerCatalog.test.js out/test/fileWatcher.test.js out/test/gitScan.test.js out/test/remoteHeap.test.js",
+    "test:unit": "npm run compile && node --test out/test/core.test.js out/test/geminiQuota.test.js out/test/codexImageLinks.test.js out/test/codeCli.test.js out/test/textEditorLinks.test.js out/test/clash.test.js out/test/clashDiscovery.test.js out/test/clashSubscriptions.test.js out/test/clashControl.test.js out/test/clashInstall.test.js out/test/network.test.js out/test/networkSpeed.test.js out/test/codexProvider.test.js out/test/clashDns.test.js out/test/clashNodeTests.test.js out/test/clashBestNode.test.js out/test/gpu.test.js out/test/cpu.test.js out/test/gpuServers.test.js out/test/gpuServerCatalog.test.js out/test/fileWatcher.test.js out/test/gitScan.test.js out/test/notifications.test.js out/test/remoteHeap.test.js",
     "vscode:prepublish": "npm run compile",
     "package": "npm run compile && vsce package"
   },

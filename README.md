@@ -18,6 +18,7 @@ Agent Center puts Codex, Claude and Gemini usage quotas, Codex provider switchin
 | Gemini usage quotas | See remaining Gemini model quota and reset times from a signed-in Antigravity CLI. |
 | Quota display and refresh | Choose remaining/used mode for each provider, see colored usage markers, click to refresh, and use automatic refresh with failure retries. |
 | Live GPU/CPU monitor | Hover over GPU for a native floating card; move away to hide it. Read `可用服务器.md` from the current workspace root and click a server name to switch CPU/GPU monitoring. Refresh the selected machine every two seconds, with pause/resume and single refresh. |
+| Mute all notifications | Enabled by default (`$(bell) 通知`). Click once to switch to `$(bell-slash) 通知已关`, automatically hiding all VS Code notification popups (including errors, warnings and info) and remembering your choice across restarts and new windows. |
 | Git repository scan | Add missing scan depth and ignored folder settings. Click **Git 扫描** in the status bar to remove or restore the defaults. |
 | File watcher diagnostics | Check that the existing workspace watcher delivers file events. Give slow startup scans time to finish and show matching current-session errors with a reload action. |
 | Remote VS Code heap | View the actual V8 heap limit and configure or restore the Linux Remote SSH server's heap startup option. |
@@ -72,6 +73,12 @@ When you open or add a trusted folder, Agent Center adds the following defaults 
 Click **Git 扫描** in the status bar to remove entries that still match these defaults. Agent Center remembers this choice for that folder when you reopen the workspace. Click again to restore missing entries. In a multi-root workspace, select the folder to change.
 
 These settings only affect automatic Git repository discovery. They leave `.gitignore` and file watcher rules unchanged. Turn off `agentStatus.gitScan.enabled` to stop automatic writes and hide the button while keeping existing settings.
+
+## Notification popup toggle
+
+Notifications are enabled by default (`$(bell) 通知` in the bottom-right status bar). Click **通知** (or run **Agent Center: 开启或关闭所有通知弹窗**) to switch to **通知已关** (`$(bell-slash) 通知已关`), automatically dismissing and hiding all VS Code notification toasts—including extension error popups, warnings and info messages—without deleting entries from the Notification Center list or interrupting modal confirmation dialogs.
+
+Your choice is saved globally (`agentStatus.notifications.muted`) and remembered automatically across reloads, restarts and new local or remote windows until you click **通知已关** again to re-enable popups. Hover over the item to view the notification list or clear all notifications; disable `agentStatus.notifications.enabled` to hide the status-bar toggle.
 
 ## File watcher diagnostics
 

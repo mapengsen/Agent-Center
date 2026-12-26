@@ -1,5 +1,12 @@
 # Changelog / 更新日志
 
+## 0.1.62 - 2026-12-26
+
+### Added / 新增
+
+- Add a global notification popup toggle in the bottom-right status bar (`通知` / `通知已关`, enabled by default). Clicking to mute automatically dismisses and suppresses all VS Code notification toasts (including error, warning, and info popups) while preserving modal confirmation dialogs and Notification Center history, and remembers your choice across restarts and new local or remote windows.
+- 在右下角状态栏新增全局通知弹窗开关（`通知` / `通知已关`，默认开启通知）。点击关闭后自动隐藏所有 VS Code 通知弹窗（包括报错、警告与普通提示，不影响模态确认框与通知中心历史记录），并自动保存和记住选择，重启或新开本地/远程窗口后保持关闭。
+
 ## 0.1.61 - 2026-12-25
 
 ### Fixed / 修复
